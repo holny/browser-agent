@@ -10,6 +10,10 @@
 </p>
 
 <p align="center">
+  <a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <a href="#-what-browseragent-does">What it does</a> ·
   <a href="#-why-not-just-nanobrowser">vs Nanobrowser</a> ·
   <a href="#-architecture">Architecture</a> ·
