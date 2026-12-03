@@ -17,7 +17,7 @@ export interface PanelState {
   /** The conversation's live model and effort; null when it has none and the panel makes one. */
   live: LivePair | null;
   entries: DisplayEntry[];
-  streaming: { id: string; text: string } | null;
+  streaming: { id: string; text: string; reasoning?: string; agentId?: string } | null;
   status: RunStatus;
   reason?: string;
   /** When the latest run began: the live elapsed time of the activity block. */
@@ -58,11 +58,26 @@ function upsert(entries: DisplayEntry[], entry: DisplayEntry): DisplayEntry[] {
   const i = entries.findIndex(e => e.id === entry.id);
   if (i < 0) return [...entries, entry];
   const next = entries.slice();
-  next[i] = entry;
+  const previous = entries[i];
+  if (previous.kind === 'assistant' && entry.kind === 'assistant') {
+    const tools = entry.tools.map(row => {
+      const old = previous.tools.find(r => r.toolCallId === row.toolCallId);
+      return old
+        ? { ...old, ...row, child: row.child ?? old.child, status: row.status === 'running' ? old.status : row.status }
+        : row;
+    });
+    next[i] = {
+      ...entry,
+      tools: [...tools, ...previous.tools.filter(r => !tools.some(t => t.toolCallId === r.toolCallId))],
+    };
+  } else next[i] = entry;
   return next;
 }
 
 function updateRow(entries: DisplayEntry[], messageId: string, row: ToolRow): DisplayEntry[] {
+  if (!entries.some(e => e.kind === 'assistant' && e.id === messageId)) {
+    return [...entries, { kind: 'assistant', id: messageId, text: '', at: new Date().toISOString(), tools: [row] }];
+  }
   return entries.map(e => {
     if (e.kind !== 'assistant' || e.id !== messageId) return e;
     const i = e.tools.findIndex(r => r.toolCallId === row.toolCallId);
@@ -94,9 +109,17 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
         error: null,
       };
     case 'message_start':
-      return { ...state, streaming: { id: event.id, text: '' } };
+      return { ...state, streaming: { id: event.id, text: '', agentId: event.agentId } };
     case 'message_update':
-      return { ...state, streaming: { id: event.id, text: event.text } };
+      return {
+        ...state,
+        streaming: {
+          id: event.id,
+          text: event.text,
+          ...(event.reasoning ? { reasoning: event.reasoning } : {}),
+          ...(event.agentId ? { agentId: event.agentId } : {}),
+        },
+      };
     case 'message_end':
       return {
         ...state,

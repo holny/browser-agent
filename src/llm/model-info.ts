@@ -2,7 +2,7 @@
 // One parser reads the fields any of the APIs return; a field the API does not state is left out, for the next source
 // to say.
 import { bedrockRequest } from './connection';
-import { openAICompatibleBaseUrl } from './providers';
+import { openAICompatibleBaseUrl, redactingFetch, resolveRequestApiKey } from './providers';
 import type { ModelSpec } from './providers';
 import type { LearntFacts } from './profiles';
 
@@ -90,6 +90,8 @@ export async function readModelInfo(
   spec: Pick<ModelSpec, 'kind' | 'modelName' | 'apiKey' | 'baseUrl'>,
   fetchFn: typeof fetch = fetch,
 ): Promise<ApiFacts | null> {
+  spec = resolveRequestApiKey(spec);
+  fetchFn = redactingFetch(spec.apiKey, fetchFn);
   const get = async (url: string, init?: RequestInit): Promise<Json | null> => {
     try {
       const response = await fetchFn(url, init);

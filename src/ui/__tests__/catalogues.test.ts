@@ -6,9 +6,18 @@ import en from '../locales/en.json';
 import zhCN from '../locales/zh_CN.json';
 import zhTW from '../locales/zh_TW.json';
 
-const SAME_IN_EVERY_LANGUAGE = new Set(['act.other', 'models.fix.ollama.linux']);
+const SAME_IN_EVERY_LANGUAGE = new Set([
+  'act.other',
+  'agent.builtinName',
+  'agent.kindV1',
+  'agent.kindV2',
+  'models.fix.ollama.linux',
+  'panel.tabTitle',
+  'settings.nav.help',
+]);
 const catalogues: Record<string, Record<string, string>> = { zh_CN: zhCN, zh_TW: zhTW };
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
+const brandTokens = (text: string) => [...text.matchAll(/%([a-zA-Z]\w*)%/g)].map(m => m[1]).sort();
 
 /** What a translator needs to know about a catalogue. */
 export function untranslated(catalogue: Record<string, string>): {
@@ -34,6 +43,14 @@ describe('UI catalogues', () => {
       const english = en as Record<string, string>;
       const wrong = Object.keys(catalogue).filter(
         key => key in english && placeholders(catalogue[key]).join() !== placeholders(english[key]).join(),
+      );
+      expect(wrong).toEqual([]);
+    });
+
+    it(`${language} keeps every brand token`, () => {
+      const english = en as Record<string, string>;
+      const wrong = Object.keys(catalogue).filter(
+        key => key in english && brandTokens(catalogue[key]).join() !== brandTokens(english[key]).join(),
       );
       expect(wrong).toEqual([]);
     });

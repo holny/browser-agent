@@ -132,6 +132,8 @@ export function toolsForRun(options: {
 /** The kind of a call, for the execution policy. `tabs select` is ordered as a mutation. */
 export function kindOf(tool: string, args: Record<string, unknown>): ToolKind {
   if (tool === 'done' || tool === 'ask_user') return 'control';
+  // task 委托不动浏览器状态：与连续 read 同组并行（多个 task 一批并发，墙钟=最慢者）。
+  if (tool === 'subagent') return 'read';
   if (tool === 'wait') return 'wait';
   if (tool === 'save_file') return 'state';
   if (tool === 'read_attachment') return 'read';

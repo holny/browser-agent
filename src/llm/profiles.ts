@@ -41,6 +41,8 @@ export interface ProfileInput {
   /** The provider's base URL: the OpenAI-compatible card is a cloud endpoint only at a public host. */
   baseUrl?: string;
   overrides?: { contextWindow?: number; maxOutput?: number; vision?: boolean };
+  /** 模型条目声明的推理档位（外置引擎 variants 合成）：无 catalogue 行时的档位来源，同名直发。 */
+  efforts?: readonly ReasoningEffort[];
   /** The window a local server reported for the model. */
   detectedContext?: number;
   /** Whether that is the window the server has loaded, which is the window, or only what it would load. */
@@ -100,6 +102,12 @@ export function resolveProfile(input: ProfileInput): ModelProfile {
   const reasoning = capabilityFrom(reasons, acceptsNone);
   if (reasoning) profile.reasoning = reasoning;
   if (row?.wire) profile.wire = row.wire;
+  // catalogue 不认识的外置模型：条目声明的档位即事实源——always（不发 none），档位同名直发。
+  // 只在没有任何更强来源时生效（tested/fromApi 的探针结论仍然优先）。
+  if (!profile.reasoning && input.efforts?.length) {
+    profile.reasoning = 'always';
+    profile.wire = Object.fromEntries(input.efforts.filter(e => e !== 'none').map(e => [e, e]));
+  }
   // A window the server has loaded is the window, the user's number capped by it; any other detected number only
   // lowers the window.
   if (input.detectedContext && input.detectedContext > 0) {

@@ -33,4 +33,25 @@ describe('model profiles', () => {
     ).toBe(2048);
     expect(requestOutputLimit(resolveProfile({ kind: 'anthropic', modelName: 'claude-sonnet-5-5' }))).toBe(16_384);
   });
+
+  it('efforts declared by the entry become always with identity wire when the catalogue has no row', () => {
+    const profile = resolveProfile({
+      kind: 'openai-compatible',
+      modelName: 'unknown-model',
+      efforts: ['low', 'medium', 'high'],
+    });
+    expect(profile.reasoning).toBe('always');
+    expect(profile.wire).toEqual({ low: 'low', medium: 'medium', high: 'high' });
+  });
+
+  it('efforts do not override a probe conclusion that the model does not reason', () => {
+    const profile = resolveProfile({
+      kind: 'openai-compatible',
+      modelName: 'unknown-model',
+      efforts: ['low', 'medium', 'high'],
+      tested: { reasons: false, at: '2026-11-30T00:00:00Z' },
+    });
+    expect(profile.reasoning).toBe('none');
+    expect(profile.wire).toBeUndefined();
+  });
 });

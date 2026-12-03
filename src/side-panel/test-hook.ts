@@ -7,6 +7,49 @@ export function installTestHook(tabId: number, target: 'panel' | 'options' = 'pa
     if (message?.nbTest !== target || (target === 'panel' && message.tabId !== tabId)) return;
     const input = document.querySelector<HTMLTextAreaElement>('#nb-composer-input');
     switch (message.op) {
+      case 'copy-fixture': {
+        void Promise.all([import('react'), import('react-dom/client'), import('./Transcript')]).then(
+          ([React, { createRoot }, { Transcript }]) => {
+            const container = document.createElement('div');
+            container.id = 'copy-test-fixture';
+            document.body.append(container);
+            createRoot(container).render(
+              React.createElement(Transcript, { entries: message.entries, streaming: null }),
+            );
+            sendResponse({ ok: true });
+          },
+        );
+        return true;
+      }
+      case 'copy-fixture-click': {
+        let captured: string | undefined;
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          configurable: true,
+          value: async (text: string) => {
+            captured = text;
+          },
+        });
+        const buttons = document.querySelectorAll<HTMLButtonElement>(
+          '#copy-test-fixture ol[aria-label] > li > div > button[aria-label="Copy"], #copy-test-fixture ol[aria-label] > li > div > button[aria-label="Copied"]',
+        );
+        const button = buttons[message.index];
+        button?.click();
+        sendResponse({ ok: !!button, clipboard: captured });
+        return;
+      }
+      case 'toggle-child-row': {
+        const button = document
+          .querySelectorAll<HTMLElement>('[data-role="child-header"]')
+          [typeof message.index === 'number' ? message.index : 0]?.closest('li')
+          ?.querySelector('button');
+        button?.click();
+        return sendResponse({ ok: !!button });
+      }
+      case 'toggle-child-reasoning': {
+        const details = document.querySelector<HTMLDetailsElement>('[data-role="child-reasoning"]');
+        if (details) details.open = !details.open;
+        return sendResponse({ ok: !!details });
+      }
       case 'type-send': {
         if (!input) return sendResponse({ ok: false, error: 'no composer' });
         const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
@@ -65,7 +108,7 @@ export function installTestHook(tabId: number, target: 'panel' | 'options' = 'pa
         // A checkbox in the label whose text starts with `label`.
         const box = [...document.querySelectorAll('label')]
           .find(l => l.innerText.trim().startsWith(message.label))
-          ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+          ?.querySelector<HTMLInputElement>('input[type="checkbox"], input[type="radio"]');
         box?.click();
         return sendResponse({ ok: !!box });
       }
@@ -108,6 +151,10 @@ export function installTestHook(tabId: number, target: 'panel' | 'options' = 'pa
         return sendResponse({ ok: true, focused: document.activeElement?.id ?? '' });
       }
       case 'layout': {
+        const childHeader = document.querySelector<HTMLElement>('[data-role="child-header"]');
+        if (childHeader && typeof message.childWidth === 'number') {
+          childHeader.closest('ul')!.style.width = `${message.childWidth}px`;
+        }
         const reducedMotion = [...document.styleSheets].some(sheet => {
           try {
             return [...sheet.cssRules].some(
@@ -119,6 +166,14 @@ export function installTestHook(tabId: number, target: 'panel' | 'options' = 'pa
         });
         return sendResponse({
           ok: true,
+          childLayout: childHeader
+            ? {
+                width: childHeader.clientWidth,
+                scrollWidth: childHeader.scrollWidth,
+                height: childHeader.getBoundingClientRect().height,
+                capsule: !!childHeader.querySelector('.rounded-full.bg-nb-surface'),
+              }
+            : null,
           scrollWidth: document.documentElement.scrollWidth,
           clientWidth: document.documentElement.clientWidth,
           innerWidth: window.innerWidth,
@@ -136,8 +191,30 @@ export function installTestHook(tabId: number, target: 'panel' | 'options' = 'pa
       case 'read':
         return sendResponse({
           ok: true,
+          healthLabels: [...document.querySelectorAll('[role="img"]')].map(element =>
+            element.getAttribute('aria-label'),
+          ),
+          lastError: (window as unknown as Record<string, string | undefined>).__nbLastErr ?? '',
+          lastStack: (window as unknown as Record<string, string | undefined>).__nbLastStack ?? '',
           title: document.querySelector('header h1')?.textContent ?? '',
           transcript: document.querySelector<HTMLElement>('[data-role="transcript"]')?.innerText ?? '',
+          childHeaders: [...document.querySelectorAll<HTMLElement>('[data-role="child-header"]')].map(
+            element => element.textContent,
+          ),
+          childReasoning: [...document.querySelectorAll<HTMLDetailsElement>('[data-role="child-reasoning"]')].map(
+            element => ({ open: element.open, text: element.textContent }),
+          ),
+          childTools: [...document.querySelectorAll<HTMLElement>('[data-role="child-tool"]')].map(element => ({
+            status: element.dataset.status,
+            text: element.innerText,
+          })),
+          childMetrics: [...document.querySelectorAll<HTMLElement>('[data-role="child-metrics"]')].map(
+            element => element.innerText,
+          ),
+          childMessages: [...document.querySelectorAll<HTMLElement>('[data-child-role]')].map(element => ({
+            role: element.dataset.childRole,
+            text: element.innerText,
+          })),
           status: document.querySelector('[role="status"]')?.textContent ?? '',
           body: document.body.innerText,
           dialog: document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? '',
@@ -158,6 +235,9 @@ export function installTestHook(tabId: number, target: 'panel' | 'options' = 'pa
                   width: window.innerWidth,
                   top: r.top,
                   bottom: r.bottom,
+                  triggerTop: document.querySelector('[data-label="Model"]')?.getBoundingClientRect().top ?? 0,
+                  triggerLeft: document.querySelector('[data-label="Model"]')?.getBoundingClientRect().left ?? 0,
+                  triggerRight: document.querySelector('[data-label="Model"]')?.getBoundingClientRect().right ?? 0,
                   height: window.innerHeight,
                 }
               : null;

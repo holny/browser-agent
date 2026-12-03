@@ -2,11 +2,12 @@
 // panel's address carries nothing: the worker keeps the map, in storage.session, since tab IDs do not outlive the
 // browser session. Grouping needs no permission; the group's title and colour need tabGroups, which is optional.
 import { siteOf } from '@src/browser-control';
+import { STORAGE_PREFIX } from '../store/identifiers';
 import type { RunStatus } from '@src/store/types';
 import type { ScopeTab } from '@src/ui/protocol';
 import { PANEL_PATH } from './panel';
 
-const KEY = 'nb.scope';
+const KEY = `${STORAGE_PREFIX}.scope`;
 
 interface ScopeState {
   tabs: Record<string, { conversationId: string; origin: ScopeTab['origin'] }>;
@@ -210,7 +211,7 @@ export class TabScope {
       await chrome.tabGroups
         .update(group.groupId, {
           color: colorOf(conversationId),
-          title: `${PREFIX[status] ?? ''}Nanobrowser · ${short || 'chat'}`,
+          title: `${PREFIX[status] ?? ''}BrowserAgent · ${short || 'chat'}`,
         })
         .catch(() => undefined);
     }
@@ -263,9 +264,7 @@ export class TabScope {
         const groupId = await chrome.tabs.group({ tabIds: [tab.id!], createProperties: { windowId: tab.windowId } });
         // Without the tabGroups permission the group keeps no title and Chrome's default colour.
         if (chrome.tabGroups) {
-          await chrome.tabGroups
-            .update(groupId, { color: colorOf(conversationId), title: 'Nanobrowser' })
-            .catch(() => undefined);
+          await chrome.tabGroups.update(groupId, { color: colorOf(conversationId), title: '' }).catch(() => undefined);
         }
         state.groups[conversationId] = { groupId, windowId: tab.windowId };
         await save();

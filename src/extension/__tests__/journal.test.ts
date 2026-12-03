@@ -5,6 +5,53 @@ import type { PanelEvent } from '@src/ui/protocol';
 afterEach(() => vi.useRealTimers());
 
 describe('Journal', () => {
+  it('keeps the current message streaming when an earlier message finishes writing', () => {
+    vi.useFakeTimers();
+    const journal = new Journal();
+    const seen: PanelEvent[] = [];
+    journal.subscribe('c', e => seen.push(e));
+    journal.emit('c', { type: 'message_start', id: 'first' });
+    journal.emit('c', { type: 'message_update', id: 'first', text: 'First answer' });
+    journal.emit('c', { type: 'message_start', id: 'final' });
+    journal.emit('c', { type: 'message_update', id: 'final', text: 'Final answer' });
+    journal.emit('c', {
+      type: 'message_end',
+      entry: { kind: 'assistant', id: 'first', text: 'First answer', at: '2026-12-02T10:00:00Z', tools: [] },
+    });
+    expect(journal.streaming('c')).toEqual({ id: 'final', text: 'Final answer' });
+    vi.advanceTimersByTime(60);
+    expect(seen.filter(e => e.type === 'message_update')).toEqual([
+      expect.objectContaining({ id: 'final', text: 'Final answer' }),
+    ]);
+  });
+
+  it('recovers a child tool row for a panel that missed the live update', () => {
+    const journal = new Journal();
+    const child = { messages: [{ id: 'm', sessionId: 's', text: 'partial' }] };
+    journal.emit('c', {
+      type: 'tool_execution_update',
+      messageId: 'reply',
+      row: { toolCallId: 't', tool: 'subagent', args: {}, status: 'running', child },
+    });
+    expect(journal.childRows('c')).toEqual([
+      { messageId: 'reply', row: { toolCallId: 't', tool: 'subagent', args: {}, status: 'running', child } },
+    ]);
+    journal.emit('c', {
+      type: 'tool_execution_end',
+      messageId: 'reply',
+      row: { toolCallId: 't', tool: 'subagent', args: {}, status: 'done' },
+    });
+    expect(journal.childRows('c')).toEqual([
+      { messageId: 'reply', row: { toolCallId: 't', tool: 'subagent', args: {}, status: 'done', child } },
+    ]);
+    journal.emit('c', {
+      type: 'tool_execution_update',
+      messageId: 'other',
+      row: { toolCallId: 't2', tool: 'click', args: {}, status: 'running' },
+    });
+    expect(journal.childRows('c')).toHaveLength(1);
+  });
+
   it('numbers events per conversation and sends them to subscribers', () => {
     const journal = new Journal();
     const seen: PanelEvent[] = [];

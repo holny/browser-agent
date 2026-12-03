@@ -45,8 +45,10 @@ export function currentLanguage(): Language {
 /** A string by key, with `{name}` placeholders filled from `params`. */
 export function t(key: MessageKey, params?: Record<string, string | number>): string {
   const template = catalogue[key] ?? en[key] ?? key;
-  if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match));
+  const filled = template.replace(/\{(\w+)\}/g, (match, name: string) =>
+    name in (params ?? {}) ? String(params![name]) : match,
+  );
+  return filled;
 }
 
 function subscribe(listener: () => void): () => void {

@@ -4,15 +4,18 @@
 // the bottom, with a jump-to-latest arrow otherwise.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { AttachmentRef, DisplayEntry, ToolRow } from '@src/ui/protocol';
+import type { AttachmentRef, DisplayEntry } from '@src/ui/protocol';
 import { runRows } from '@src/ui/protocol';
 import { AttachmentChips } from './Composer';
 import { t, useLanguage } from '@src/ui/i18n';
+import { agentsStorage } from '@src/store/settings';
 import type { MessageKey } from '@src/ui/i18n';
 import en from '@src/ui/locales/en.json';
+import { ChevronIcon } from '@src/ui/icons';
 import { Markdown } from './Markdown';
-import { Activity, phaseOf } from './Activity';
+import { Activity, phaseOf, RowList } from './Activity';
 import { messageTime, messageTimeFull } from './message-time';
+import { formatStats } from './stats';
 import { ArrowDownIcon, CheckIcon, CopyIcon, FileIcon, PencilIcon, RestartIcon } from '@src/ui/icons';
 import { useGrantedPermissions } from '@src/ui/optional-permissions';
 
@@ -27,8 +30,74 @@ export interface MessageActions {
 
 type AssistantEntry = Extract<DisplayEntry, { kind: 'assistant' }>;
 type Opened = { messageId: string };
+/** 流式期间的思考折叠块：只有思考在流（正文未开始）时默认展开，正文接棒后自动收起；用户可手动切换。 */
+function StreamingReasoning({
+  reasoning,
+  answerStarted,
+  agentName,
+}: {
+  reasoning?: string;
+  answerStarted: boolean;
+  agentName?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const liveThinking = !!reasoning && !answerStarted;
+  useEffect(() => {
+    if (liveThinking) setOpen(true);
+    else if (answerStarted) setOpen(false);
+  }, [liveThinking, answerStarted]);
+  if (!reasoning) return null;
+  return (
+    <details
+      open={open}
+      onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}
+      className="group -ml-1 rounded-lg border border-nb-border/60 bg-nb-bg/60 text-nb-muted">
+      <summary className="cursor-pointer select-none list-none px-3 py-1.5 text-xs hover:text-nb-fg">
+        <ChevronIcon className="mr-1 inline size-3 transition-transform group-open:rotate-90" />
+        {agentName ? `${t('transcript.reasoning')} · ${agentName}` : t('transcript.reasoning')}
+      </summary>
+      <div className="whitespace-pre-wrap px-3 pb-2 text-xs italic leading-relaxed opacity-80">{reasoning}</div>
+    </details>
+  );
+}
+
+/** agentId → 显示名（'builtin' → 内置智能体；未知的原样返回）。同步读智能体列表的缓存。 */
+function agentNameOf(agentId: string | undefined): string | undefined {
+  if (!agentId) return undefined;
+  if (agentId === 'builtin') return t('agent.builtinName');
+  const snapshot = agentsStorage.getSnapshot() as Array<{ id: string; name: string }> | null;
+  return snapshot?.find(a => a.id === agentId)?.name ?? agentId;
+}
+
 type RunItem = { kind: 'run'; id: string; replies: AssistantEntry[]; opened?: Opened; start: number };
 type Item = Exclude<DisplayEntry, AssistantEntry> | RunItem;
+
+export function turnCopies(
+  entries: DisplayEntry[],
+  streaming: { id: string; text: string } | null,
+): Map<string, string> {
+  const copies = new Map<string, string>();
+  let last: string | undefined;
+  let texts: string[] = [];
+  const flush = () => {
+    if (last && texts.length) copies.set(last, texts.join('\n\n'));
+    last = undefined;
+    texts = [];
+  };
+  for (const entry of entries) {
+    if (entry.kind === 'user') {
+      flush();
+      continue;
+    }
+    last = entry.id;
+    if (entry.kind === 'assistant') {
+      const text = streaming?.id === entry.id ? streaming.text : entry.text;
+      if (text) texts.push(text);
+    }
+  }
+  flush();
+  return copies;
+}
 
 /** When the run that wrote a reply began; a reply stored without it, from when its model call began. */
 function runStart(e: AssistantEntry): number {
@@ -76,7 +145,7 @@ export function Transcript({
   actions,
 }: {
   entries: DisplayEntry[];
-  streaming: { id: string; text: string } | null;
+  streaming: { id: string; text: string; reasoning?: string; agentId?: string } | null;
   /** Set while the run works: when it began, and whether it waits for the user's answer. */
   live?: { startedAt?: string; waiting: boolean };
   footer?: ReactNode;
@@ -98,11 +167,45 @@ export function Transcript({
   });
 
   const now = useMinute();
-  const { items, floor } = group(entries);
+  const byId = new Map(entries.filter((e): e is AssistantEntry => e.kind === 'assistant').map(e => [e.id, e]));
+  const summaries = new Map<string, AssistantEntry>();
+  for (const entry of entries) {
+    if (entry.kind !== 'assistant' || !entry.summaryOf || !entry.text) continue;
+    const origin = byId.get(entry.summaryOf);
+    if (origin?.tools.some(tool => tool.tool === 'done')) summaries.set(origin.id, entry);
+  }
+  const displayed = entries.map(entry => {
+    if (entry.kind !== 'assistant') return entry;
+    const origin =
+      entry.summaryOf && summaries.get(entry.summaryOf)?.id === entry.id ? byId.get(entry.summaryOf) : undefined;
+    if (origin)
+      return {
+        ...entry,
+        model: origin.model,
+        usage: origin.usage,
+        durationMs: origin.durationMs,
+        ttftMs: origin.ttftMs,
+        tps: origin.tps,
+        cacheRate: origin.cacheRate,
+      };
+    if (summaries.has(entry.id))
+      return {
+        ...entry,
+        model: undefined,
+        usage: undefined,
+        durationMs: undefined,
+        ttftMs: undefined,
+        tps: undefined,
+        cacheRate: undefined,
+      };
+    return entry;
+  });
+  const { items, floor } = group(displayed);
+  const copies = turnCopies(entries, streaming);
   const lastItem = items.at(-1);
   const pending = streaming && !entries.some(e => e.id === streaming.id) ? streaming : null;
   // The working run's block is the last one; before its first reply, its status line stands alone.
-  const working = !!live || !!pending;
+  const working = !!live || !!streaming;
   const liveRun = working && lastItem?.kind === 'run' ? lastItem : undefined;
   // Every block after the last user message belongs to the working run, also one a saved file split off: none of them
   // shows its answer's line until the run stops.
@@ -128,6 +231,13 @@ export function Transcript({
                 actions={actions}
                 retry={item === lastItem && item.kind === 'notice' && item.tone === 'error'}
               />
+              {i < settledBefore &&
+              !(streaming && item.kind === 'run' && item.replies.some(r => r.id === streaming.id)) &&
+              copies.has(item.kind === 'run' ? item.replies.at(-1)!.id : item.id) ? (
+                <div className="-ml-1 flex items-center gap-0.5">
+                  <CopyButton text={copies.get(item.kind === 'run' ? item.replies.at(-1)!.id : item.id)!} />
+                </div>
+              ) : null}
             </li>
           ))}
           {working && !liveRun ? (
@@ -139,10 +249,19 @@ export function Transcript({
               />
             </li>
           ) : null}
-          {pending?.text ? (
+          {pending ? (
             <li>
-              <div className="nb-answer">
-                <Markdown text={pending.text} />
+              <div className="flex flex-col gap-2 text-sm" data-role="assistant">
+                <StreamingReasoning
+                  reasoning={pending.reasoning}
+                  answerStarted={!!pending.text}
+                  agentName={agentNameOf(pending.agentId)}
+                />
+                {pending.text ? (
+                  <div className="nb-answer">
+                    <Markdown text={pending.text} />
+                  </div>
+                ) : null}
               </div>
             </li>
           ) : null}
@@ -232,7 +351,7 @@ function ItemView({
 }: {
   item: Item;
   now: number;
-  streaming: { id: string; text: string } | null;
+  streaming: { id: string; text: string; reasoning?: string; agentId?: string } | null;
   live?: { waiting: boolean };
   /** The run this block belongs to has stopped. */
   settled: boolean;
@@ -411,48 +530,86 @@ function RunView({
 }: {
   item: RunItem;
   now: number;
-  streaming: { id: string; text: string } | null;
+  streaming: { id: string; text: string; reasoning?: string; agentId?: string } | null;
   live?: { waiting: boolean };
   settled: boolean;
 }) {
   const { replies, opened, start } = item;
-  const rows: ToolRow[] = runRows(
+  const allRows = runRows(
     replies.flatMap(r => r.tools),
     opened,
   );
   const last = replies.at(-1)!;
-  const answer = replies
-    .map(r => r.text)
-    .filter(Boolean)
-    .join('\n\n');
   return (
     <div className="flex flex-col gap-2 text-sm" data-role="assistant">
+      {/* 只留状态行；工具行回到各自回复的位置上，思考也是——一条回复一块：思考 → 正文 → 工具。 */}
       <Activity
-        rows={rows}
-        phase={live ? phaseOf(rows, live.waiting) : undefined}
+        rows={[]}
+        phase={live ? phaseOf(allRows, live.waiting) : undefined}
         start={start}
         end={Date.parse(last.at)}
       />
-      {replies.map(r =>
-        streaming?.id === r.id ? (
-          streaming.text ? (
-            <div key={r.id} className="nb-answer">
-              <Markdown text={streaming.text} />
-            </div>
-          ) : null
-        ) : r.text ? (
-          <div key={r.id} className="nb-answer">
-            <Markdown text={r.text} />
-          </div>
-        ) : null,
-      )}
+      {replies.map((r, i) => (
+        <ReplyView key={r.id} reply={r} opened={i === 0 ? opened : undefined} streaming={streaming} />
+      ))}
       {/* Model, tokens and cost stay in the conversation's record and are not shown for now. */}
       {settled && streaming?.id !== last.id ? (
         <div className="-ml-1 flex items-center gap-0.5">
-          {answer ? <CopyButton text={answer} /> : null}
           <Time at={last.at} now={now} />
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** One reply in the run's stream: its reasoning fold, its answer, then its tool rows, in the order they happened. */
+function ReplyView({
+  reply,
+  opened,
+  streaming,
+}: {
+  reply: AssistantEntry;
+  opened?: Opened;
+  streaming: { id: string; text: string; reasoning?: string; agentId?: string } | null;
+}) {
+  const rows = runRows(reply.tools, opened);
+  const live = streaming?.id === reply.id;
+  const answer = live ? (streaming?.text ?? '') : reply.text;
+  const stats = formatStats(reply);
+  if (!rows.length && !answer && !reply.reasoning && !live) return null;
+  const statistics =
+    !live && stats ? (
+      <div className="-ml-1 text-[11px] tabular-nums text-nb-muted/80" data-role="message-stats">
+        {stats}
+      </div>
+    ) : null;
+  return (
+    <div className="flex flex-col gap-2" data-message-id={reply.id}>
+      {live ? (
+        <StreamingReasoning
+          reasoning={streaming?.reasoning ?? reply.reasoning}
+          answerStarted={!!answer}
+          agentName={agentNameOf(streaming?.agentId ?? reply.agentId)}
+        />
+      ) : reply.reasoning ? (
+        <details className="group -ml-1 rounded-lg border border-nb-border/60 bg-nb-bg/60 text-nb-muted">
+          <summary className="cursor-pointer select-none list-none px-3 py-1.5 text-xs hover:text-nb-fg">
+            <ChevronIcon className="mr-1 inline size-3 transition-transform group-open:rotate-90" />
+            {t('transcript.reasoning')}
+          </summary>
+          <div className="whitespace-pre-wrap px-3 pb-2 text-xs italic leading-relaxed opacity-80">
+            {reply.reasoning}
+          </div>
+        </details>
+      ) : null}
+      {answer ? (
+        <div className="nb-answer">
+          <Markdown text={answer} />
+        </div>
+      ) : null}
+      {answer ? statistics : null}
+      {rows.length ? <RowList rows={rows} /> : null}
+      {!answer ? statistics : null}
     </div>
   );
 }

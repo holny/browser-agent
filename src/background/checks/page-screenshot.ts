@@ -2,12 +2,12 @@
 // unattended runs. Storage can be seeded first (settings, providers, the theme).
 import { defineCheck } from './registry';
 import { sleep, waitForLoad } from './helpers';
+import { STORAGE_PREFIX } from '../../store/identifiers';
 
 defineCheck({
   name: 'page-screenshot',
   title: 'Page screenshot',
-  description:
-    'Opens an extension page (args.path, e.g. "options.html#providers") in a tab, after seeding chrome.storage.local with args.storage, and captures it as PNG. Seed `nb.settings` with `theme: "dark"` for the dark theme; args.width and args.height size the window, args.zoom (e.g. 0.75) zooms the page to show more of it, and args.click names a button to press first. An extension page also reports its scroll and client widths, to catch sideways overflow.',
+  description: `Opens an extension page (args.path, e.g. "options.html#providers") in a tab, after seeding chrome.storage.local with args.storage, and captures it as PNG. Seed \`${STORAGE_PREFIX}.settings\` with \`theme: "dark"\` for the dark theme; args.width and args.height size the window, args.zoom (e.g. 0.75) zooms the page to show more of it, and args.click names a button to press first. An extension page also reports its scroll and client widths, to catch sideways overflow.`,
   async run(args) {
     const path = String(args.path ?? 'sidepanel.html');
     if (args.storage) await chrome.storage.local.set(args.storage as Record<string, unknown>);

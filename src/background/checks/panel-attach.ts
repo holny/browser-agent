@@ -51,7 +51,7 @@ defineCheck({
             : (m.content as Array<{ type: string; text?: string }>).map(p => p.text ?? `[${p.type}]`),
         )
         .join('\n');
-      const scope = (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+      const scope = (await chrome.storage.session.get('agent.scope'))['agent.scope'] as
         { tabs: Record<string, { conversationId: string }> } | undefined;
       const conversationBlobs = await listBlobs(scope?.tabs[id]?.conversationId ?? '');
       // Seventeen files at once: sixteen become chips, the last is refused.

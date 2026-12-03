@@ -42,6 +42,8 @@ export type TurnFinish =
 
 export interface TurnResult {
   text: string;
+  /** The model's thinking, when it streamed any; the panel shows it collapsed. */
+  reasoning?: string;
   toolCalls: ToolCallRequest[];
   finish: TurnFinish;
   /** Null when the server reported no usage. */
@@ -55,6 +57,8 @@ export interface TurnResult {
     network?: boolean;
   };
   durationMs: number;
+  /** Time to the first text or reasoning token; absent when nothing streamed. */
+  ttftMs?: number;
   attempts: number;
   /**
    * The server refused the reasoning option with a 400 that names it, and the request was sent again without it. The
@@ -95,6 +99,7 @@ export interface TurnRequest {
   fallback?: false;
   signal?: AbortSignal;
   onTextDelta?: (delta: string) => void;
+  onToolInputStart?: (call: { toolCallId: string; toolName: string }) => void;
   retry?: RetryPolicy;
   /** For tests: how a retry waits. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -221,10 +226,12 @@ async function streamTurnNow(request: TurnRequest): Promise<TurnResult> {
   for (;;) {
     attempt++;
     let text = '';
+    let reasoningText = '';
     let started = false;
     const toolCalls: ToolCallRequest[] = [];
     let finish: TurnFinish = 'other';
     let usage: TokenUsage | null = null;
+    let firstTokenAt: number | undefined;
     let failure: unknown;
     try {
       const result = streamText({
@@ -243,18 +250,30 @@ async function streamTurnNow(request: TurnRequest): Promise<TurnResult> {
       });
       for await (const part of result.fullStream) {
         switch (part.type) {
+          case 'tool-input-start':
+            started = true;
+            request.onToolInputStart?.({ toolCallId: part.id, toolName: part.toolName });
+            break;
           case 'text-delta':
             started = true;
+            firstTokenAt ??= Date.now();
             text += part.text;
             request.onTextDelta?.(part.text);
             break;
-          // Reasoning is discarded, but it has started the reply: an error after it is not retried.
+          // Reasoning is collected for the panel's collapsed thinking block; not sent back to the model.
+          // It has started the reply: an error after it is not retried.
           case 'reasoning-delta':
             started = true;
+            firstTokenAt ??= Date.now();
+            reasoningText +=
+              typeof (part as { text?: unknown }).text === 'string' ? ((part as { text?: string }).text ?? '') : '';
             break;
           case 'tool-call': {
             started = true;
-            const invalid = 'invalid' in part && part.invalid ? errorText(part.error) : undefined;
+            const invalid =
+              'invalid' in part && part.invalid
+                ? (request.chat.formatError?.(errorText(part.error)) ?? errorText(part.error))
+                : undefined;
             toolCalls.push({
               toolCallId: part.toolCallId,
               toolName: part.toolName,
@@ -286,17 +305,29 @@ async function streamTurnNow(request: TurnRequest): Promise<TurnResult> {
       failure = error;
     }
     if (request.signal?.aborted) {
-      return { text, toolCalls: [], finish: 'aborted', usage, durationMs: Date.now() - start, attempts: attempt };
+      return {
+        text,
+        ...(reasoningText ? { reasoning: reasoningText } : {}),
+        toolCalls: [],
+        finish: 'aborted',
+        usage,
+        durationMs: Date.now() - start,
+        ...(firstTokenAt ? { ttftMs: firstTokenAt - start } : {}),
+        attempts: attempt,
+      };
     }
     if (failure === undefined) {
       const cost = usage && usage.cost === undefined ? await request.chat.takeCost?.() : undefined;
       if (usage && cost !== undefined) usage = { ...usage, cost };
       return {
         text,
+        ...(reasoningText ? { reasoning: reasoningText } : {}),
         toolCalls,
         finish,
         usage,
         durationMs: Date.now() - start,
+        ...(firstTokenAt ? { ttftMs: firstTokenAt - start } : {}),
+        ...(firstTokenAt ? { ttftMs: firstTokenAt - start } : {}),
         attempts: attempt,
         ...(reasoningDropped ? { reasoningDropped } : {}),
         ...(noneRefused && !reasoningDropped ? { noneRefused } : {}),
@@ -344,7 +375,16 @@ async function streamTurnNow(request: TurnRequest): Promise<TurnResult> {
     if (!started && attempt < policy.attempts && isRetryable(failure)) {
       await sleep(backoffMs(attempt, policy, failure), request.signal);
       if (request.signal?.aborted) {
-        return { text, toolCalls: [], finish: 'aborted', usage, durationMs: Date.now() - start, attempts: attempt };
+        return {
+          text,
+          ...(reasoningText ? { reasoning: reasoningText } : {}),
+          toolCalls: [],
+          finish: 'aborted',
+          usage,
+          durationMs: Date.now() - start,
+          ...(firstTokenAt ? { ttftMs: firstTokenAt - start } : {}),
+          attempts: attempt,
+        };
       }
       continue;
     }
@@ -358,7 +398,9 @@ async function streamTurnNow(request: TurnRequest): Promise<TurnResult> {
       finish: 'error',
       usage,
       error: {
-        message: errorText(failure),
+        message: request.chat.formatError
+          ? `${request.chat.formatError(errorText(failure))}${status ? ` (HTTP ${status})` : ''}`
+          : errorText(failure),
         status: getApiCallStatusCode(failure),
         overflow,
         ...(limit ? { limit } : {}),
@@ -366,6 +408,7 @@ async function streamTurnNow(request: TurnRequest): Promise<TurnResult> {
         network: unwrapError(failure) instanceof TypeError,
       },
       durationMs: Date.now() - start,
+      ...(firstTokenAt ? { ttftMs: firstTokenAt - start } : {}),
       attempts: attempt,
       ...(reasoningDropped ? { reasoningDropped } : {}),
       ...(imagesDropped ? { imagesDropped } : {}),

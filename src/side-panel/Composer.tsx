@@ -4,20 +4,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ModelRef, PermissionMode } from '@src/store/types';
 import type { AttachmentRef } from '@src/ui/protocol';
-import { Recorder, toWav } from '@src/ui/voice';
 import { t } from '@src/ui/i18n';
-import type { MessageKey } from '@src/ui/i18n';
 import type { SavedShortcut } from '@src/store/shortcuts';
+import { fmtK } from './stats';
+import type { AgentHealth } from '@src/ui/agent-health';
 import { MAX_FILES } from '@src/store/attachments';
 import { TabPicker } from './TabBar';
-import { NoticeCard } from './NoticeCard';
+import { AgentKindMenu } from './AgentKindMenu';
 import { ModeMenu } from '@src/ui/mode-menu';
 import { ModelMenu } from './ModelMenu';
+import { AgentMenu } from './AgentMenu';
 import type { ModelChoice } from './ModelMenu';
 import type { ReasoningEffort } from '@src/llm/catalogue';
-import { CloseIcon, FileIcon, MicIcon, PlusIcon, SendIcon, SpinnerIcon, StarIcon, StopIcon } from '@src/ui/icons';
-
-type VoicePhase = 'idle' | 'starting' | 'recording' | 'transcribing';
+import { CloseIcon, FileIcon, PlusIcon, SendIcon, StarIcon, StopIcon } from '@src/ui/icons';
 
 export type { ModelChoice };
 
@@ -157,6 +156,15 @@ export function Composer({
   mode,
   model,
   models,
+  engineManaged = false,
+  agents = [],
+  agentHealth,
+  refreshAgentHealth,
+  agentId = 'builtin',
+  sessionAgentKind,
+  sessionAgentKinds = [],
+  onSessionAgentKind,
+  onAgent,
   reasoning = 'none',
   onReasoning,
   history,
@@ -173,18 +181,33 @@ export function Composer({
   onAttach,
   onScreenshot,
   onRemoveFile,
-  transcribe,
-  onOpenSettings,
   quotes = [],
   onRemoveQuote,
   shortcuts = [],
   onLaunch,
+  context,
   noModel = false,
 }: {
   active: boolean;
   mode: PermissionMode;
   model: ModelRef | null;
   models: ModelChoice[];
+  /** The engine manages the model itself (OpenCode V2): sending needs no extension model. */
+  engineManaged?: boolean;
+  /** The agents the user added, for the picker. */
+  agents?: Array<{ id: string; name: string }>;
+  /** The conversation's chosen agent; 'builtin' is the extension's own. */
+  agentId?: string;
+  /** Live service status per agent id, for the breathing dots in the picker. */
+  agentHealth?: Record<string, AgentHealth>;
+  /** Triggers an immediate health check, e.g. when the picker opens. */
+  refreshAgentHealth?: () => void;
+  /** 外置会话的 agent 类型（build/plan/…）：仅在 V1/V2 会话显示下拉。 */
+  sessionAgentKind?: string;
+  /** 该引擎可用的 agent 类型清单。 */
+  sessionAgentKinds?: string[];
+  onSessionAgentKind?: (kind: string) => void;
+  onAgent?: (agentId: string) => void;
   /** The conversation's reasoning effort, shown in the model picker. */
   reasoning?: ReasoningEffort;
   onReasoning?: (reasoning: ReasoningEffort) => void;
@@ -207,13 +230,6 @@ export function Composer({
   /** "Screenshot of this tab" in the + menu. */
   onScreenshot?: () => void;
   onRemoveFile?: (id: string) => void;
-  /**
-   * Voice input: turns a recording into text with the voice model chosen in Settings, or null when none is chosen.
-   * Without it, no microphone button.
-   */
-  transcribe?: ((audio: Uint8Array) => Promise<string>) | null;
-  /** Opens Settings at Providers (where the voice model is chosen) or Permissions (the microphone). */
-  onOpenSettings?: (section: 'providers' | 'permissions') => void;
   /** Selections to send with the next message, as quote chips. */
   quotes?: Array<{ text: string; url: string; title: string }>;
   onRemoveQuote?: (index: number) => void;
@@ -221,7 +237,9 @@ export function Composer({
   shortcuts?: SavedShortcut[];
   /** A shortcut or a command picked in the launcher. */
   onLaunch?: (item: LauncherItem) => void;
-  /** No model is set up: nothing can be typed, attached or recorded until one is. */
+  /** 会话级上下文占用（最后一条回复的提示侧 tokens）与模型窗口；都在时输入框旁显示使用率条。 */
+  context?: { used?: number; window?: number };
+  /** No model is set up: nothing can be typed or attached until one is. */
   noModel?: boolean;
 }) {
   const [text, setText] = useState('');
@@ -231,139 +249,7 @@ export function Composer({
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState(false);
-  const [voice, setVoice] = useState<VoicePhase>('idle');
-  const [voiceNotice, setVoiceNotice] = useState<{
-    title: MessageKey;
-    text: string;
-    settings?: 'providers' | 'permissions';
-  } | null>(null);
-  const [seconds, setSeconds] = useState(0);
-  // The phase is also kept in a ref, so a second press before the microphone opens is seen at once.
-  const phase = useRef<VoicePhase>('idle');
-  const setPhase = (next: VoicePhase) => {
-    phase.current = next;
-    setVoice(next);
-  };
-  const recorder = useRef<Recorder | null>(null);
-  const alive = useRef(true);
-  /** The microphone page while it is open, with what to do when it closes. */
-  const permissionPage = useRef<{ onClosed?: (tabId: number) => void } | null>(null);
-  const needsModel = () =>
-    setVoiceNotice({
-      title: 'composer.voiceNeedsModelTitle',
-      text: t('composer.voiceNeedsModel'),
-      settings: 'providers',
-    });
 
-  useEffect(() => {
-    if (voice !== 'recording') return;
-    setSeconds(0);
-    const timer = setInterval(() => setSeconds(s => s + 1), 1000);
-    return () => clearInterval(timer);
-  }, [voice]);
-
-  // A recording, and the wait for the microphone page, end with the panel.
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-      recorder.current?.cancel();
-      recorder.current = null;
-      const onClosed = permissionPage.current?.onClosed;
-      if (onClosed) chrome.tabs.onRemoved.removeListener(onClosed);
-    };
-  }, []);
-
-  /**
-   * Stops the recording and sends it to the voice model chosen now; if none is chosen any more, the recording is
-   * dropped. What was said goes into the input, after what is there, for the user to check and send.
-   */
-  const finishRecording = async (): Promise<void> => {
-    const current = recorder.current;
-    if (!current || phase.current !== 'recording') return;
-    recorder.current = null;
-    setPhase('transcribing');
-    try {
-      const audio = await toWav(await current.stop());
-      const send = latest.current.transcribe;
-      if (!send) return needsModel();
-      const said = await send(audio);
-      if (said) setText(before => (before.trim() ? `${before.replace(/\s+$/, '')} ${said}` : said));
-      else setVoiceNotice({ title: 'composer.voiceNothingTitle', text: t('composer.voiceNothing') });
-    } catch (error) {
-      setVoiceNotice({
-        title: 'composer.voiceErrorTitle',
-        text: t('composer.voiceError', { error: (error as Error).message || String(error) }),
-      });
-    } finally {
-      setPhase('idle');
-      input.current?.focus();
-    }
-  };
-
-  /**
-   * Starts a recording when nothing else is going on. The first time, the microphone page asks for access, and a
-   * recording starts when it closes with access given.
-   */
-  const startRecording = async (retried: boolean): Promise<void> => {
-    if (phase.current !== 'idle') return;
-    if (!latest.current.transcribe) return needsModel();
-    setVoiceNotice(null);
-    setPhase('starting');
-    const result = await Recorder.start(() => void latest.current.finish());
-    if (!alive.current) {
-      if (result instanceof Recorder) result.cancel();
-      return;
-    }
-    if (result instanceof Recorder) {
-      recorder.current = result;
-      setPhase('recording');
-      return;
-    }
-    setPhase('idle');
-    if (result === 'not-allowed' && !retried) return openPermissionPage();
-    if (result === 'no-microphone')
-      setVoiceNotice({ title: 'composer.voiceNoMicTitle', text: t('composer.voiceNoMic') });
-    else if (result === 'not-allowed')
-      setVoiceNotice({
-        title: 'composer.voiceBlockedTitle',
-        text: t('composer.voiceBlocked'),
-        settings: 'permissions',
-      });
-    else setVoiceNotice({ title: 'composer.voiceCannotRecordTitle', text: t('composer.voiceCannotRecord') });
-  };
-
-  const openPermissionPage = async (): Promise<void> => {
-    if (permissionPage.current) return;
-    const waiting: { onClosed?: (tabId: number) => void } = {};
-    permissionPage.current = waiting;
-    try {
-      const page = await chrome.tabs.create({ url: chrome.runtime.getURL('/permission.html') });
-      if (!alive.current) return;
-      waiting.onClosed = tabId => {
-        if (tabId !== page.id) return;
-        chrome.tabs.onRemoved.removeListener(waiting.onClosed!);
-        permissionPage.current = null;
-        void navigator.permissions
-          .query({ name: 'microphone' as PermissionName })
-          .then(p => {
-            if (p.state === 'granted' && alive.current) void latest.current.start(true);
-          })
-          .catch(() => undefined);
-      };
-      chrome.tabs.onRemoved.addListener(waiting.onClosed);
-    } catch {
-      permissionPage.current = null;
-    }
-  };
-
-  /** Voice input: press to record, press again to stop. */
-  const pressMic = () => void (phase.current === 'recording' ? finishRecording() : startRecording(false));
-
-  // Callbacks that outlive this render (a recording that ends by itself, the microphone page closing) use what is
-  // current then.
-  const latest = useRef({ transcribe, finish: finishRecording, start: startRecording });
-  latest.current = { transcribe, finish: finishRecording, start: startRecording };
   // Files go with a new message; a queued message carries text only.
   const canAttach = !!onAttach && !active && !noModel;
   // A full message takes no more files until one is removed; a drop or paste then says so.
@@ -388,7 +274,7 @@ export function Composer({
 
   const send = () => {
     const value = text.trim();
-    if ((!value && !((files.length || quotes.length) && !active)) || !model) return;
+    if ((!value && !((files.length || quotes.length) && !active)) || (!model && !engineManaged)) return;
     onSend(value);
     setText('');
     setRecall(null);
@@ -414,25 +300,7 @@ export function Composer({
         onAttach?.([...e.dataTransfer.files]);
       }}>
       {notice}
-      {voiceNotice ? (
-        <NoticeCard
-          alert
-          title={t(voiceNotice.title)}
-          onClose={() => setVoiceNotice(null)}
-          action={
-            voiceNotice.settings && onOpenSettings
-              ? {
-                  label: t('composer.voiceOpenSettings'),
-                  run: () => {
-                    setVoiceNotice(null);
-                    onOpenSettings(voiceNotice.settings!);
-                  },
-                }
-              : undefined
-          }>
-          {voiceNotice.text}
-        </NoticeCard>
-      ) : null}
+
       {quotes.length ? (
         <ul className="flex flex-col gap-1" aria-label={t('composer.quotes')}>
           {quotes.map((q, i) => (
@@ -530,7 +398,7 @@ export function Composer({
             }
           }}
         />
-        <div className="flex items-center gap-1.5 px-2 pb-2 max-[279px]:gap-1">
+        <div className="flex flex-nowrap items-center gap-1.5 px-2 pb-2 max-[279px]:gap-1">
           {onAttach ? (
             <>
               <div className="relative shrink-0">
@@ -593,56 +461,41 @@ export function Composer({
               />
             </>
           ) : null}
-          <ModeMenu
-            mode={mode}
-            onMode={onMode}
-            title={t('composer.modeShortcut', { keys: /Mac/i.test(navigator.userAgent) ? '⌘⇧P' : 'Ctrl+Shift+P' })}
+          <AgentMenu
+            agents={agents}
+            agentId={agentId}
+            running={active}
+            health={agentHealth}
+            onOpenRefresh={refreshAgentHealth}
+            onAgent={onAgent ?? (() => undefined)}
           />
+          {engineManaged && sessionAgentKinds.length > 0 && onSessionAgentKind ? (
+            <AgentKindMenu
+              kinds={sessionAgentKinds}
+              value={sessionAgentKind || sessionAgentKinds[0]}
+              onChange={onSessionAgentKind}
+            />
+          ) : null}
           <ModelMenu
             models={models}
             model={model}
             reasoning={reasoning}
             running={active}
             onModel={onModel}
-            onReasoning={next => onReasoning?.(next)}
+            // 引擎托管的智能体推理由引擎自己管理：无条件不提供推理档位。
+            onReasoning={engineManaged ? undefined : next => onReasoning?.(next)}
           />
-          <span className="flex-1" />
-          {transcribe !== undefined ? (
-            <>
-              {voice === 'recording' ? (
-                <span className="shrink-0 text-xs tabular-nums text-red-600 dark:text-red-300" aria-hidden="true">
-                  {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                aria-label={t(
-                  voice === 'recording'
-                    ? 'composer.voiceStop'
-                    : voice === 'transcribing'
-                      ? 'composer.voiceTranscribing'
-                      : 'composer.voice',
-                )}
-                aria-pressed={voice === 'recording'}
-                aria-busy={voice === 'transcribing'}
-                title={t(
-                  voice === 'recording'
-                    ? 'composer.voiceStop'
-                    : voice === 'transcribing'
-                      ? 'composer.voiceTranscribing'
-                      : 'composer.voice',
-                )}
-                disabled={noModel}
-                className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-40 disabled:hover:bg-transparent ${voice === 'recording' ? 'animate-pulse bg-red-50 text-red-600 dark:bg-red-950 dark:text-red-300' : 'text-nb-muted hover:bg-nb-surface hover:text-nb-fg'}`}
-                onClick={pressMic}>
-                {voice === 'transcribing' ? (
-                  <SpinnerIcon size={15} className="text-nb-link motion-safe:animate-spin" />
-                ) : (
-                  <MicIcon size={17} />
-                )}
-              </button>
-            </>
+          <ModeMenu
+            mode={mode}
+            onMode={onMode}
+            title={t('composer.modeShortcut', { keys: /Mac/i.test(navigator.userAgent) ? '⌘⇧P' : 'Ctrl+Shift+P' })}
+          />
+          {/* 运行中也显示（数字为最近一次回复的口径）；用量与窗口各自可缺，缺的一侧用 - 占位。 */}
+          {context && (context.used !== undefined || context.window !== undefined) ? (
+            <ContextUsage used={context.used} window={context.window} />
           ) : null}
+          <span className="flex-1" />
+
           {active ? (
             <button
               type="button"
@@ -654,7 +507,7 @@ export function Composer({
           ) : (
             <button
               type="button"
-              disabled={(!text.trim() && !files.length && !quotes.length) || !model}
+              disabled={(!text.trim() && !files.length && !quotes.length) || (!model && !engineManaged)}
               aria-label={t('composer.send')}
               title={t('composer.send')}
               className="flex size-7 shrink-0 items-center justify-center rounded-full bg-nb-accent text-white shadow-sm transition-colors hover:bg-nb-accent-strong disabled:opacity-40 disabled:shadow-none disabled:hover:bg-nb-accent"
@@ -664,6 +517,27 @@ export function Composer({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 输入框旁的会话上下文占用：细进度条 + 数值。用量与窗口独立：缺的一侧用 - 占位，新值到达即替换；两者都有才出进度条与百分比。 */
+function ContextUsage({ used, window: windowTokens }: { used?: number; window?: number }) {
+  const pct = used !== undefined && windowTokens ? Math.min(100, Math.round((used / windowTokens) * 100)) : undefined;
+  const tone = pct === undefined || pct <= 70 ? 'bg-nb-accent/70' : pct > 90 ? 'bg-red-500' : 'bg-amber-500';
+  return (
+    <div
+      className="mr-2 flex min-w-0 shrink items-center gap-1.5 text-[10px] tabular-nums text-nb-muted max-[279px]:hidden"
+      title={t('stats.context')}>
+      {pct !== undefined ? (
+        <span className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-nb-border">
+          <span className={`block h-full ${tone}`} style={{ width: `${pct}%` }} />
+        </span>
+      ) : null}
+      <span className="truncate whitespace-nowrap">
+        {t('stats.context')} {used !== undefined ? fmtK(used) : '-'} / {windowTokens ? fmtK(windowTokens) : '-'}
+        {pct !== undefined ? ` · ${pct}%` : ''}
+      </span>
     </div>
   );
 }

@@ -128,6 +128,10 @@ export async function putEntry(entry: Entry): Promise<void> {
   await (await db()).put('entries', entry);
 }
 
+export async function getEntry(id: string): Promise<Entry | undefined> {
+  return (await db()).get('entries', id);
+}
+
 export async function getEntries(conversationId: string): Promise<Entry[]> {
   return (await db()).getAllFromIndex('entries', 'conversationId', conversationId);
 }

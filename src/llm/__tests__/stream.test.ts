@@ -25,6 +25,35 @@ function apiError(status: number, body = '', headers: Record<string, string> = {
 const noSleep = async () => undefined;
 
 describe('streamTurn', () => {
+  it('reports tool input start before parameters or stream completion', async () => {
+    const chat = new ScriptedModel([]).chat();
+    chat.model = {
+      ...(chat.model as object),
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.enqueue({ type: 'tool-input-start', id: 'c', toolName: 'click' });
+            controller.enqueue({ type: 'error', error: new Error('cut off') });
+            controller.close();
+          },
+        }),
+      }),
+    } as unknown as typeof chat.model;
+    const starts: unknown[] = [];
+    const result = await streamTurn({
+      chat,
+      system: '',
+      messages: [{ role: 'user', content: 'go' }],
+      tools,
+      onToolInputStart: call => starts.push(call),
+    });
+    expect(result.error?.message).toContain('cut off');
+    expect(starts).toEqual([{ toolCallId: 'c', toolName: 'click' }]);
+    expect(result.finish).toBe('error');
+    expect(result.attempts).toBe(1);
+    expect(result.toolCalls).toEqual([]);
+  });
   it('streams text and collects tool calls without running them', async () => {
     const scripted = new ScriptedModel([{ text: 'Clicking.', toolCalls: [{ name: 'click', input: { ref: 'e1' } }] }]);
     const deltas: string[] = [];

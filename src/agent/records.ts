@@ -3,7 +3,7 @@
 // never dispatched before its intent is on disk), the tool result when it returns, with the layer's structured result
 // beside the text the model saw.
 import type { Result } from '@src/browser-control';
-import { appendEntry, getRun, putRun } from '@src/store/conversations';
+import { appendEntry, getEntry, getRun, putEntry, putRun } from '@src/store/conversations';
 import type {
   Entry,
   EntryOf,
@@ -15,7 +15,8 @@ import type {
 } from '@src/store/types';
 
 /** The fixed label of a note from the extension. */
-export const NOTE_LABEL = '[Nanobrowser note:';
+
+export const NOTE_LABEL = `[BrowserAgent note:`;
 
 /** A note: the extension's own words, in its own part, opened by the label and closed by its bracket. */
 export function note(text: string): string {
@@ -57,16 +58,22 @@ export class RunWriter {
   constructor(
     readonly conversationId: string,
     readonly runId: string,
+    private readonly agentId?: string,
   ) {}
 
   message(message: StoredMessage, options: { meta?: MessageMeta; id?: string; result?: unknown } = {}) {
+    const meta: MessageMeta = {
+      ...(this.agentId ? { agentId: this.agentId } : {}),
+      ...options.meta,
+      runId: this.runId,
+    };
     return appendEntry(
       this.conversationId,
       {
         type: 'message',
         message,
         ...(options.result !== undefined ? { result: options.result } : {}),
-        ...(options.meta ? { meta: { ...options.meta, runId: this.runId } } : {}),
+        ...(Object.keys(meta).length ? { meta } : {}),
       },
       { id: options.id },
     );
@@ -74,6 +81,18 @@ export class RunWriter {
 
   userMessage(text: string, attached: MessagePart[] = []) {
     return this.message({ role: 'user', parts: [{ type: 'text', text }, ...attached] });
+  }
+
+  /**
+   * Rewrites a message entry's parts in place, keeping its id and place in the branch (an external engine's
+   * tool-call part can arrive after the text landed). Fails when the entry is gone.
+   */
+  async updateMessage(id: string, message: StoredMessage): Promise<EntryOf<'message'>> {
+    const entry = await getEntry(id);
+    if (!entry || entry.type !== 'message') throw new Error(`Message entry ${id} does not exist`);
+    const next = { ...entry, message } as EntryOf<'message'>;
+    await putEntry(next);
+    return next;
   }
 
   /** A note with no tool result to carry it: an app-owned user message, flagged so it is never the user's. */

@@ -221,12 +221,12 @@ describe('providers', () => {
   it('OpenRouter sends its headers', async () => {
     const r = await capture({ kind: 'openrouter', modelName: 'anthropic/claude-sonnet-5.5', apiKey: 'or' });
     expect(r.url).toBe('https://openrouter.ai/api/v1/chat/completions');
-    expect(r.headers.get('x-title')).toBe('Nanobrowser');
+    expect(r.headers.get('x-title')).toBe("BrowserAgent");
   });
 });
 
 describe('redactingFetch', () => {
-  it('replaces each part of the key in a refused body, and keeps the status, the headers and the rest', async () => {
+  it('keeps the status but discards untrusted error bodies and headers', async () => {
     const base = vi.fn(
       async () =>
         new Response('{"message":"bad key ABSKbearerkey123 near AKIAEXAMPLE1 and short"}', {
@@ -239,12 +239,11 @@ describe('redactingFetch', () => {
       const response = await redactingFetch(key, base)('https://bedrock.eu-west-1.amazonaws.com/x');
       expect(response.status).toBe(403);
       expect(response.statusText).toBe('Forbidden');
-      expect(response.headers.get('x-amzn-requestid')).toBe('r1');
+      expect(response.headers.get('x-amzn-requestid')).toBeNull();
       const text = await response.text();
       expect(text).not.toContain(key.split(':')[0]);
-      // A part under 8 characters is not replaced.
-      expect(text).toContain('and short');
-      expect(JSON.parse(text).message).toMatch(/^bad key /);
+      if (key.includes(':')) expect(text).not.toContain('short');
+      expect(JSON.parse(text).error.message).toBe('The model provider rejected the request.');
     }
   });
 

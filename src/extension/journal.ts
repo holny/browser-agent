@@ -2,7 +2,7 @@
 // it. A bounded window of recent events (without the streaming text updates) is kept in storage.session, so a panel
 // that reconnects with `sinceSeq` gets what it missed; the reply streaming now is kept apart and sent whole. Text
 // updates are coalesced to about 50 ms.
-import type { PanelEvent, PanelEventBody } from '@src/ui/protocol';
+import type { PanelEvent, PanelEventBody, ToolRow } from '@src/ui/protocol';
 
 const WINDOW = 300;
 const COALESCE_MS = 50;
@@ -11,7 +11,7 @@ const PERSIST_MS = 250;
 interface ConversationJournal {
   seq: number;
   events: PanelEvent[];
-  streaming?: { id: string; text: string };
+  streaming?: { id: string; text: string; reasoning?: string };
   pendingUpdate?: ReturnType<typeof setTimeout>;
   persistTimer?: ReturnType<typeof setTimeout>;
   loaded: Promise<void>;
@@ -30,7 +30,7 @@ export class Journal {
     if (!journal) {
       const created: ConversationJournal = { seq: 0, events: [], loaded: Promise.resolve() };
       created.loaded = (async () => {
-        const key = `nb.journal.${conversationId}`;
+        const key = `agent.journal.${conversationId}`;
         const stored = (await sessionStorage()?.get(key))?.[key] as { seq: number; events: PanelEvent[] } | undefined;
         if (stored && stored.seq > created.seq) {
           created.seq = stored.seq;
@@ -63,8 +63,28 @@ export class Journal {
     return this.#journal(conversationId).seq;
   }
 
-  streaming(conversationId: string): { id: string; text: string } | undefined {
+  streaming(conversationId: string): { id: string; text: string; reasoning?: string } | undefined {
     return this.#journal(conversationId).streaming;
+  }
+
+  childRows(conversationId: string): Array<{ messageId: string; row: ToolRow }> {
+    const rows = new Map<string, { messageId: string; row: ToolRow }>();
+    for (const event of this.#journal(conversationId).events) {
+      if (
+        event.type !== 'tool_execution_start' &&
+        event.type !== 'tool_execution_update' &&
+        event.type !== 'tool_execution_end'
+      )
+        continue;
+      const key = JSON.stringify([event.messageId, event.row.toolCallId]);
+      const previous = rows.get(key);
+      if (event.row.child || previous)
+        rows.set(key, {
+          messageId: event.messageId,
+          row: { ...previous?.row, ...event.row, child: event.row.child ?? previous?.row.child },
+        });
+    }
+    return [...rows.values()];
   }
 
   /** The events after `sinceSeq`, or null when the window no longer reaches back that far. */
@@ -79,17 +99,41 @@ export class Journal {
   emit(conversationId: string, body: PanelEventBody): void {
     const journal = this.#journal(conversationId);
     if (body.type === 'message_update') {
-      journal.streaming = { id: body.id, text: body.text };
+      journal.streaming = {
+        id: body.id,
+        text: body.text,
+        ...(body.reasoning
+          ? { reasoning: body.reasoning }
+          : journal.streaming?.reasoning
+            ? { reasoning: journal.streaming.reasoning }
+            : {}),
+      };
       // Coalesced: the latest text goes out at most every 50 ms.
       journal.pendingUpdate ??= setTimeout(() => {
         journal.pendingUpdate = undefined;
         const current = journal.streaming;
-        if (current) this.#send(conversationId, { type: 'message_update', id: current.id, text: current.text }, false);
+        if (current)
+          this.#send(
+            conversationId,
+            {
+              type: 'message_update',
+              id: current.id,
+              text: current.text,
+              ...(current.reasoning ? { reasoning: current.reasoning } : {}),
+            },
+            false,
+          );
       }, COALESCE_MS);
       return;
     }
-    if (body.type === 'message_start') journal.streaming = { id: body.id, text: '' };
-    if (body.type === 'message_end' || body.type === 'agent_end') {
+    if (body.type === 'message_start') {
+      journal.streaming = {
+        id: body.id,
+        text: '',
+        ...((body as { agentId?: string }).agentId ? { agentId: (body as { agentId: string }).agentId } : {}),
+      };
+    }
+    if (body.type === 'agent_end' || (body.type === 'message_end' && body.entry.id === journal.streaming?.id)) {
       clearTimeout(journal.pendingUpdate);
       journal.pendingUpdate = undefined;
       journal.streaming = undefined;
@@ -112,7 +156,7 @@ export class Journal {
       journal.persistTimer ??= setTimeout(() => {
         journal.persistTimer = undefined;
         void sessionStorage()
-          ?.set({ [`nb.journal.${conversationId}`]: { seq: journal.seq, events: journal.events } })
+          ?.set({ [`agent.journal.${conversationId}`]: { seq: journal.seq, events: journal.events } })
           .catch(() => undefined);
       }, PERSIST_MS);
     }
@@ -131,7 +175,7 @@ export class Journal {
     clearTimeout(journal?.persistTimer);
     this.#journals.delete(conversationId);
     void sessionStorage()
-      ?.remove(`nb.journal.${conversationId}`)
+      ?.remove(`agent.journal.${conversationId}`)
       .catch(() => undefined);
   }
 }

@@ -51,7 +51,7 @@ defineCheck({
           typeof m.content === 'string' ? [m.content] : (m.content as Array<{ text?: string }>).map(p => p.text ?? ''),
         )
         .join('\n');
-      const scope = (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+      const scope = (await chrome.storage.session.get('agent.scope'))['agent.scope'] as
         { tabs: Record<string, { conversationId: string }> } | undefined;
       const conversationId = scope?.tabs[id]?.conversationId ?? '';
       // A worker's own messages do not reach its listeners, so the export is built here as the worker builds it.

@@ -14,6 +14,8 @@ export interface ModelChoice {
   name: string;
   /** Whether the model reasons; absent when unknown. */
   capability?: ReasoningSupport;
+  /** The model's context window in tokens, when the service reports it (drives the composer's usage bar). */
+  contextWindow?: number;
 }
 
 const ALL: ReasoningEffort[] = ['none', 'low', 'medium', 'high'];
@@ -49,25 +51,41 @@ export function ModelMenu({
   /** A run is active: a change applies when the next run starts. */
   running: boolean;
   onModel: (model: ModelRef) => void;
-  onReasoning: (reasoning: ReasoningEffort) => void;
+  /** Without it the menu has no effort row: an engine that manages its own effort shows none. */
+  onReasoning?: (reasoning: ReasoningEffort) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState({ left: 8, bottom: 0 });
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const chosen = models.find(m => sameRef(model, m.ref));
-  const row = chosen ? effortRow(chosen.capability, reasoning) : null;
+  const row = chosen && onReasoning ? effortRow(chosen.capability, reasoning) : null;
   // The button names the effort for a model known to reason.
   const showEffort = !!row && (chosen?.capability === 'optional' || chosen?.capability === 'always');
   const label = chosen ? chosen.name : t(models.length ? 'composer.noModel' : 'composer.noModels');
 
   useEffect(() => {
     if (!open) return;
+    const reposition = () => {
+      const rect = button.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(384, window.innerWidth - 16);
+      setPosition({
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+        bottom: window.innerHeight - rect.top + 4,
+      });
+    };
+    reposition();
+    window.addEventListener('resize', reposition);
     root.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
     const outside = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('resize', reposition);
+    };
   }, [open]);
 
   const close = () => {
@@ -76,8 +94,6 @@ export function ModelMenu({
   };
 
   return (
-    // Not positioned itself: the menu opens over the composer, from its left edge, so it fits a narrow panel. It closes
-    // when focus leaves it, so Escape never reaches the panel's Stop while it stays open.
     <div
       ref={root}
       className="flex min-w-0 shrink-[2]"
@@ -132,7 +148,8 @@ export function ModelMenu({
               items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
             }
           }}
-          className="absolute bottom-11 left-2 z-10 flex w-64 max-w-[calc(100%-1rem)] flex-col rounded-xl border border-nb-border bg-nb-bg p-1 text-xs shadow-pop">
+          style={position}
+          className="fixed z-10 flex w-96 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-nb-border bg-nb-bg p-1 text-xs shadow-pop">
           <div className="flex max-h-60 flex-col overflow-y-auto">
             {models.map(m => (
               <button
@@ -153,7 +170,9 @@ export function ModelMenu({
               </button>
             ))}
           </div>
-          {row ? <EffortRow row={row} value={reasoning} onReasoning={onReasoning} running={running} /> : null}
+          {row && onReasoning ? (
+            <EffortRow row={row} value={reasoning} onReasoning={onReasoning} running={running} />
+          ) : null}
         </div>
       ) : null}
     </div>

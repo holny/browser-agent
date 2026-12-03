@@ -1,12 +1,14 @@
 // The product's wiring in the service worker. Listener registration stays synchronous at worker start.
 import './panel';
+import { loadAllExternalProviders } from '@src/store/external-providers';
+import { migrateLegacyAgentPasswords } from '@src/store/settings';
 import { addFirstShortcuts } from './first-run';
 import { listenForPanels } from './panel-port';
 import { RunManager } from './run-manager';
 import { listenForSelections } from './selection';
 import { upgradeFromOldVersion } from './upgrade';
+import { startV1Heartbeats } from './v1-keepalive';
 import { analyticsReady, listenForSwitches, recordInstall } from './analytics';
-import { setUninstallPage } from './uninstall';
 import { openWhatsNew } from '@src/store/whats-new';
 import { WHATS_NEW, releaseOf } from '@src/ui/whats-new';
 import { DATA_REQUEST } from '@src/ui/protocol';
@@ -48,7 +50,13 @@ chrome.alarms?.onAlarm.addListener(() => undefined);
 void runManager.restore().catch(error => console.error('[runs] restore failed', error));
 // An update from the old Nanobrowser: its data is moved on the first start that finds it, whenever that comes.
 void upgradeFromOldVersion().catch(error => console.error('[upgrade] move failed', error));
+// 旧版明文服务密码一次性绑定到各自智能体当前目标：绑定后地址再变也不会带着密码发往新地址。
+void migrateLegacyAgentPasswords().catch(error => console.error('[credentials] migrate failed', error));
+// 外部 V1 引擎的保活心跳：配置了 V1 智能体后按 30 秒一次的节奏保持其 serve 进程不自杀。
+startV1Heartbeats();
 // Analytics waits for that move, then applies the old version's choice once; nothing is sent before.
 void analyticsReady();
 listenForSwitches();
-setUninstallPage();
+
+// 外置智能体的可用模型 → 内置 provider（启动时一次；幂等，只合并增量）。
+void loadAllExternalProviders().catch(() => undefined);

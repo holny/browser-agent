@@ -1,6 +1,7 @@
 // Whether the side panel shows the What's new card: written when the extension updates to a version that has an
 // entry, and closed by the user. A new install has none, so the welcome page is the only greeting.
 import { createStorage } from './storage';
+import { STORAGE_PREFIX } from './identifiers';
 
 export interface WhatsNewState {
   /** The release the card is about, such as `0.3`. */
@@ -8,7 +9,7 @@ export interface WhatsNewState {
   dismissed: boolean;
 }
 
-export const WHATS_NEW_KEY = 'nb.whatsNew';
+export const WHATS_NEW_KEY = `${STORAGE_PREFIX}.whatsNew`;
 
 export const whatsNewStorage = createStorage<WhatsNewState | null>(WHATS_NEW_KEY, null, { liveUpdate: true });
 

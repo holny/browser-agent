@@ -9,7 +9,7 @@ import { panel, scriptReplies, seedFixtureModel, waitForText } from './panel-cha
 
 const scopeOf = async (tabId: number) =>
   (
-    (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+    (await chrome.storage.session.get('agent.scope'))['agent.scope'] as
       { tabs: Record<string, { conversationId: string }> } | undefined
   )?.tabs[tabId]?.conversationId ?? null;
 

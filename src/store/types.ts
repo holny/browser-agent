@@ -13,12 +13,16 @@ export interface ModelRef {
 }
 
 /**
- * A live conversation's model and effort, kept for the browser session only, under `nb.live.<conversationId>` in
+ * A live conversation's model and effort, kept for the browser session only, under the session storage (keyed by conversation id) in
  * `chrome.storage.session`. Nothing about either is saved with a conversation.
  */
 export interface LivePair {
   model: ModelRef;
   reasoning: ReasoningEffort;
+  /** 哪个智能体回答这个对话；缺省用设置里的默认智能体。 */
+  agentId?: string;
+  /** The model's context window in tokens, when the catalogue knows it; the composer's usage bar divides by it. */
+  contextWindow?: number;
 }
 
 export interface Usage {
@@ -59,6 +63,8 @@ export interface Attached {
 
 export type MessagePart =
   | { type: 'text'; text: string; attached?: Attached }
+  /** The model's thinking, kept for the panel's collapsible display; never sent back to the model. */
+  | { type: 'reasoning'; text: string }
   /** `note` is the fixed line sent before the image. */
   | {
       type: 'image';
@@ -83,7 +89,7 @@ export type MessagePart =
    */
   | { type: 'attachment'; id: string; name: string; mimeType: string; size: number; inlined?: boolean }
   /**
-   * Text the user selected on a page and sent with "Ask Nanobrowser about this". Page text: at the start of the run
+   * Text the user selected on a page and sent with the ask-about-this context-menu item. Page text: at the start of the run
    * it is added inside the boundary, with the page's title and address quoted, and `inlined` is set.
    */
   | { type: 'selection'; text: string; url: string; title: string; inlined?: boolean };
@@ -99,11 +105,20 @@ export interface StoredMessage {
 
 /** What the panel's message info shows. */
 export interface MessageMeta {
+  summaryOf?: string;
   model?: ModelRef;
+  /** Which brain answered: 'builtin' or the external agent's id. */
+  agentId?: string;
   /** What the SDK's reasoning option was given for the request, after the row's map; absent when nothing was sent. */
   reasoning?: WireEffort;
   usage?: Usage;
   durationMs?: number;
+  /** Time to first token, measured by the engine that answered. */
+  ttftMs?: number;
+  /** Output tokens per second over the reply, computed by the engine that answered. */
+  tps?: number;
+  /** Cache hit rate 0..1 as the service reported it; absent when unknown. */
+  cacheRate?: number;
   stopReason?: string;
   runId?: string;
   /** When the run that wrote the reply began: where the activity block's "Worked for" starts. */
@@ -158,6 +173,20 @@ export type EntryOf<T extends EntryBody['type']> = Extract<Entry, { type: T }>;
 
 export type RunStatus = 'idle' | 'running' | 'awaiting_user' | 'interrupted' | 'done' | 'failed' | 'stopped' | 'capped';
 
+export interface SubagentSessionRecord {
+  sessionId: string;
+  agentId: string;
+  kind: 'opencode-v1' | 'opencode-v2';
+  directory: string;
+  projectId?: string;
+  description: string;
+  createdAt: number;
+  lastUsedAt: number;
+  status: 'idle' | 'running' | 'interrupted' | 'unknown' | 'failed';
+  url?: string;
+  recovery?: { providerID: string; modelID: string };
+}
+
 export interface Conversation {
   id: string;
   title: string;
@@ -170,6 +199,15 @@ export interface Conversation {
   mode: PermissionMode;
   /** The tabs of its group at the last run. */
   tabs: number[];
+  /** 每个智能体在这个对话里正在用的引擎会话（后端按会话拼上下文；不同智能体的会话互不相通）。 */
+  engineSessions?: Record<string, { sessionId: string; directory?: string; url?: string }>;
+  /** 本对话选择的智能体（AgentMenu 即时切换）：持久化——worker 重启后内存映射与 live pair 都会丢。 */
+  agentId?: string;
+  /** task 工具的子代理会话（按外置智能体 id 复用，保留项目上下文）。sessionId 与 directory 绑定：目录变了旧会话失效。 */
+  taskSessions?: Record<string, { sessionId: string; directory: string }>;
+  subagentSessions?: SubagentSessionRecord[];
+  /** 外置会话（V1/V2 直接使用）的 agent 类型（如 build/plan）；默认 build。 */
+  externalAgentKind?: string;
   /** The last run's status, for History's badge. */
   status: RunStatus;
 }
@@ -214,6 +252,8 @@ export interface PendingPrompt {
 export interface RunRecord {
   conversationId: string;
   runId: string;
+  /** Which brain answered: 'builtin' or the external agent's id. */
+  agentId?: string;
   leafEntryId: string | null;
   status: RunStatus;
   outcome?: 'success' | 'partial' | 'failed';

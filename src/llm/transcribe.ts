@@ -5,6 +5,7 @@ import { createGoogle } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import { NoTranscriptGeneratedError, transcribe } from 'ai';
 import type { ProviderKind } from './providers';
+import { redactingFetch, resolveRequestApiKey, safeProviderError } from './providers';
 
 export interface VoiceModel {
   id: string;
@@ -87,12 +88,13 @@ export async function transcribeAudio(
   audio: Uint8Array,
   options: TranscribeOptions = {},
 ): Promise<string> {
+  spec = resolveRequestApiKey(spec);
   const { kind, modelName, apiKey } = spec;
+  const fetch = redactingFetch(apiKey, options.fetch);
   const baseURL = spec.baseUrl?.trim() ? { baseURL: spec.baseUrl.trim() } : {};
   let model;
-  if (kind === 'openai') model = createOpenAI({ apiKey, ...baseURL, fetch: options.fetch }).transcription(modelName);
-  else if (kind === 'gemini')
-    model = createGoogle({ apiKey, ...baseURL, fetch: options.fetch }).transcription(modelName);
+  if (kind === 'openai') model = createOpenAI({ apiKey, ...baseURL, fetch }).transcription(modelName);
+  else if (kind === 'gemini') model = createGoogle({ apiKey, ...baseURL, fetch }).transcription(modelName);
   else throw new Error(`${kind} has no voice models`);
   try {
     const result = await transcribe({
@@ -106,6 +108,6 @@ export async function transcribeAudio(
   } catch (error) {
     // The SDK throws when the model heard nothing; that is an empty transcript, not a failure.
     if (NoTranscriptGeneratedError.isInstance(error)) return '';
-    throw error;
+    throw new Error(`${kind}: ${safeProviderError(String(error))}`);
   }
 }

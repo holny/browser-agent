@@ -57,6 +57,105 @@ const call = (name: string, input: unknown, id: string) => ({ name, input, id })
 const done = (id = 'd') => ({ toolCalls: [call('done', { outcome: 'success', summary: 'All done.' }, id)] });
 
 describe('the loop', () => {
+  it.each(['failure', 'abort', 'invalid', 'startup'] as const)(
+    'settles early subagent cards on %s without early execution',
+    async mode => {
+      const events: Parameters<LoopOptions['emit']>[0][] = [];
+      const controller = new AbortController();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let reached!: () => void;
+      const started = new Promise<void>(resolve => {
+        reached = resolve;
+      });
+      const chat = new ScriptedModel([]).chat();
+      let turns = 0;
+      chat.model = {
+        ...(chat.model as object),
+        doStream: async () => ({
+          stream: new ReadableStream({
+            async start(stream) {
+              stream.enqueue({ type: 'stream-start', warnings: [] });
+              if (turns++) {
+                stream.enqueue({ type: 'error', error: new Error('finished test') });
+                stream.close();
+                return;
+              }
+              stream.enqueue({ type: 'tool-input-start', id: 'child', toolName: 'subagent' });
+              reached();
+              await gate;
+              if (mode === 'failure') stream.enqueue({ type: 'error', error: new Error('model stream failed') });
+              else if (mode !== 'abort')
+                stream.enqueue({
+                  type: 'tool-call',
+                  toolCallId: 'child',
+                  toolName: 'subagent',
+                  input: mode === 'invalid' ? '{bad' : '{"prompt":"work"}',
+                });
+              stream.close();
+            },
+          }),
+        }),
+      } as unknown as typeof chat.model;
+      let executions = 0;
+      const { c, loop } = await setup([], new FakeLayer(), {
+        model: {
+          ref: { providerId: 'p', model: 'm' },
+          chat,
+          profile: resolveProfile({ kind: 'openai-compatible', modelName: 'm' }),
+          reasoning: 'none',
+        },
+        tools: [
+          {
+            name: 'subagent',
+            source: 'agent',
+            group: 'working',
+            description: 'delegate',
+            parameters: { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'] },
+          },
+        ],
+        turnCap: 100,
+        signal: controller.signal,
+        emit: event => events.push(event),
+        agentTool: async () => {
+          executions++;
+          throw new Error('connection startup failed');
+        },
+      });
+      const running = loop.run();
+      await started;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool_execution_start',
+          row: expect.objectContaining({ toolCallId: 'child', child: expect.objectContaining({ phase: 'preparing' }) }),
+        }),
+      );
+      expect(executions).toBe(0);
+      if (mode === 'abort') controller.abort();
+      release();
+      await running;
+      const end = events.findLast(event => event.type === 'tool_execution_end' && event.row.toolCallId === 'child');
+      expect(end).toMatchObject({
+        row: {
+          status: mode === 'abort' ? 'skipped' : 'failed',
+          child: { finishedAt: expect.any(Number), error: expect.any(String) },
+        },
+      });
+      expect(executions).toBe(mode === 'startup' ? 1 : 0);
+      const branch = await activeBranch(c.id);
+      const childResults = branch.filter(
+        e =>
+          e.type === 'message' &&
+          e.message.role === 'tool' &&
+          e.message.parts.some(p => p.type === 'tool-result' && p.toolCallId === 'child'),
+      );
+      expect(childResults).toHaveLength(1);
+      expect(childResults[0]).toMatchObject({ result: { child: { finishedAt: expect.any(Number) } } });
+    },
+  );
   it('runs a reply’s calls, gives every call a result, and ends with done and its summary', async () => {
     const { c, loop, layer } = await setup([
       { toolCalls: [call('snapshot', {}, 'a'), call('click', { target: { ref: 'a1' } }, 'b')] },
@@ -112,12 +211,16 @@ describe('the loop', () => {
   });
 
   it('runs consecutive reads in parallel and mutations in order', async () => {
+    // A barrier, not a timer: the reads release each other only when all three are in flight,
+    // so the overlap assertion holds under load and a sequential regression hangs (and fails) instead of racing.
     let inFlight = 0;
     let maxInFlight = 0;
+    const gates: Array<() => void> = [];
     const slowRead = async () => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
-      await new Promise(r => setTimeout(r, 20));
+      if (inFlight < 3) await new Promise<void>(r => gates.push(r));
+      else gates.forEach(g => g());
       inFlight--;
       return ok('read');
     };

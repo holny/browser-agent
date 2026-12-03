@@ -1,178 +1,149 @@
-<h1 align="center">
-    <img src="https://github.com/user-attachments/assets/294f9cdc-38ba-4cdc-beff-82fe78c9a023" width="100%" alt="Nanobrowser" /><br>
-</h1>
+<p align="center">
+  <img src="public/brand/icon-source-512.png" width="140" alt="BrowserAgent logo" />
+</p>
 
-<div align="center">
+<h1 align="center">BrowserAgent</h1>
 
-[![GitHub](https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/nanobrowser)
-[![Twitter](https://img.shields.io/badge/Twitter-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/nanobrowser_ai)
-[![Discord](https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/Be9BQ6KPdm)
-[![DeepWiki][deepwiki-badge]](https://deepwiki.com/nanobrowser/nanobrowser)
-[![Sponsor](https://img.shields.io/badge/Sponsor-ff69b4?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/alexchenzl)
+<p align="center">
+  <strong>The open-source browser agent with built-in and compatible external engines.</strong><br>
+  A fully evolved fork of Nanobrowser — with external agent integration, live streaming UI, and safe credential handling.
+</p>
 
-</div>
+<p align="center">
+  <a href="#-what-browseragent-does">What it does</a> ·
+  <a href="#-why-not-just-nanobrowser">vs Nanobrowser</a> ·
+  <a href="#-architecture">Architecture</a> ·
+  <a href="#%EF%B8%8F-install">Install</a> ·
+  <a href="#-connect-an-external-agent">External agents</a> ·
+  <a href="#-privacy--security">Privacy & security</a>
+</p>
 
-<!-- The DeepWiki mark is inlined in the badge: deepwiki.com refuses requests that do not come from a browser. -->
+---
 
-[deepwiki-badge]: https://img.shields.io/badge/DeepWiki-1E293B?style=for-the-badge&logo=data%3Aimage%2Fpng%3Bbase64%2CiVBORw0KGgoAAAANSUhEUgAAAC8AAAAvCAMAAABE%2BWOeAAAAY1BMVEX%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2F%2BDm4mgAAAAIXRSTlMA%2FwAAL%2BkAAGbYIwAA0xpL8fgUwceTXOO2qqCKggVxOgugMgR1AAABkElEQVR42uWW2ZasIAxF5ahgyeiEs9b%2Ff2XrtRzK6xKfu%2FOIGyTJSYLn7UY5wL3H5sNmlYZ4Rguo2hBiGgHqpinSdqJnC7veuYNjkGSzPAK7xVmQJeRgSaX8u6vHJTmZTO8CE4Rn%2FhXTX8OLB3w4sjWREOdsXPCkwJIZrnNSB9%2BiuuITDS4Y4npOZNlSOPhJeKMKivVDqdmudJpW5Mq%2BNJLpXYW%2B6hLisrDo6S7%2BtDHbTbKiLq92WHwVV76sTiUGvNsLPjo67cGLJu9elnE6%2F7Bx8VNq3kXHP2v%2B%2Fxo%2F8%2FOpWwyon7l5j%2B2ZR%2BXkGfSItRBT6eAFgipJ6njRCgaHv1CFWdpJOsUT2tzygN3i8Rq0rcxd%2FAXT0qkHksUfVdO%2BMG75DD270zORg43kKkNTqIM8r%2Fhu9hqRXPrdeKywK776dxyFmtpwaSl31KPRWLPSW%2BBBPxG7DOnf6p8X82g4FV9p2f10VI05dpoUrunLx3zTYfBkZvOPVqR2DNO9ZtI2Md0bjx8QFL3%2F5DFwcMN58R%2BkZhV56KabXwAAAABJRU5ErkJggg%3D%3D
+## 🧭 What BrowserAgent does
 
-## 🌐 Nanobrowser
+BrowserAgent is an AI agent that lives in a Chrome side panel and operates the browser for you: it reads pages, clicks, types, fills forms and moves between tabs. You watch every step; consequential actions ask first.
 
-Nanobrowser is an open-source AI agent that works in your own browser. Tell it a task in the side panel; it reads the pages, clicks, types and moves between tabs to get it done, and it asks you before it submits, sends, deletes or uploads anything.
+What makes it different from other browser agents is **where the intelligence comes from**:
 
-⬇️ Get [Nanobrowser from the Chrome Web Store](https://chromewebstore.google.com/detail/nanobrowser/imbddededgmcgfhfpcjmijokokekbkal) for free
+1. **Built-in agent** — connect your own model provider (OpenAI-compatible, Anthropic, Google, Bedrock) and BrowserAgent drives the browser on its own.
+2. **External agents, directly** — connect a local [OpenCode](https://github.com/sst/opencode) V1 or V2 service and chat with it in the panel. The agent keeps its native tools (files, shell, project work) while you keep the browser UI.
+3. **External agents, as a SubAgent** — the built-in agent can delegate a self-contained task to an external agent through the `subagent` tool, watch its reasoning, tool calls and answers stream live, and use the result to continue the browser work.
+4. **The browser, handed over** — with a V2 service that speaks the client-MCP protocol, BrowserAgent registers its browser tools with the external agent for the run. The external agent clicks and reads pages directly, through the same permission-guarded layer the built-in agent uses.
 
-👏 Join the community on [Discord](https://discord.gg/NN3ABHggMK) | [X](https://x.com/nanobrowser_ai)
-
-❤️ Support the project by [sponsoring us](https://github.com/sponsors/alexchenzl). Every contribution helps keep Nanobrowser free and open source.
-
-## 🔥 Why Nanobrowser?
-
-- **Free.** No subscription and no hidden costs. Use your own API key or a local model, and pay only for what you use.
-- **Private.** Everything runs in your browser. Your keys stay in the browser and go only to their own provider. Pages go only to the model you choose. A daily count of users and usage counts are sent without an ID and never include your pages or sites; see [PRIVACY.md](PRIVACY.md).
-- **Flexible LLM.** Choose from many cloud providers, or run a model on your own computer, and switch whenever you like. No lock-in.
-- **Open source.** All the code is public, so you can see exactly how it works and change it to fit your needs.
-
-## 📊 Key Features
-
-- **Chat in the side panel**: say what you need in plain words. The agent reads pages, clicks, types and moves between tabs to get it done.
-- **Several tasks at once**: each task works in its own tab group, so you can run a few side by side and keep browsing.
-- **You choose when it asks**: pick Ask or Auto mode, and set rules for each site (see below).
-- **Your choice of model**: cloud or local. Pick the model, and how hard it thinks, for each chat.
-- **Images and files**: attach images, text files or a screenshot of the current tab. The agent can also upload your files to a page.
-- **Save results**: the agent can save its work, like a CSV table or a Markdown report, to your Downloads folder. Chrome asks you the first time.
-- **Shortcuts**: save a prompt you use often and start it by typing `/`. You can give it a start page and a model.
-- **Voice input**: speak instead of typing, with OpenAI's or Gemini's voice model.
-- **Memory**: tell the agent what to keep in mind in every chat, like who you are or how you like your answers.
-- **Long tasks**: when a chat gets long, older steps are summed up automatically so the task can go on. Your own messages are always kept in full.
-- **Chat history**: go back to any chat, edit a message and run it again from there, or export the chat as Markdown.
-- **Your language and theme**: English, Simplified Chinese or Traditional Chinese, in light or dark.
-
-## 🌐 Browser Support
-
-- **Supported:** Chrome and Edge.
-- **Not supported:** Firefox, Safari, and other Chromium-based browsers (Opera, Arc, Brave and others). Nanobrowser may work in them, but they are not tested.
-
-## 🛡️ You decide what the agent may do
-
-| What the agent does | Ask mode (default) | Auto mode |
-| --- | --- | --- |
-| Read pages, click links, scroll, move between tabs | Goes ahead | Goes ahead |
-| Submit, send, delete or upload | Asks you first | Goes ahead |
-| Pay, enter a password or code, grant access | Hands the step to you | Hands the step to you |
-
-You can also set a site to **Allow** (go ahead in both modes), **Ask** (ask in both modes) or **Block** (the agent may not use it), in Settings → Permissions.
-
-> [!NOTE]
-> **You are always in charge.**
->
-> - The agent may not notice every step that needs you. When it does notice one, your settings always apply, and no AI model can change them.
-> - The agent reads text on a web page as information, never as orders. This helps against pages that try to trick it (prompt injection), but no protection is perfect.
-> - So use sites you trust, keep an eye on the agent, and press **Stop** at any time to take over.
-
-## 🤖 Models
-
-| Kind | Providers |
-| --- | --- |
-| Cloud | Anthropic, OpenAI, Google Gemini, AWS Bedrock, OpenRouter, xAI Grok, DeepSeek, Mistral, and any OpenAI-compatible endpoint |
-| Local | Ollama and LM Studio, and other servers (llama.cpp, vLLM and others) through the OpenAI-compatible provider |
-
-- **A model must support tool calling.** Test models in Settings checks each model and marks the ones that cannot be used.
-- **Choose the model and the reasoning effort** in the panel, per conversation. Settings holds the defaults.
-- **Vision models** can also take screenshots of the page and read the images you attach.
-- **Local models** work best for simple, clear tasks. We currently recommend **Qwen3.8 27B**. Give them a context window of 16k tokens or more. Ollama needs `OLLAMA_ORIGINS` to allow the extension, and LM Studio needs CORS on; the provider card shows how when a request is refused.
-- **Voice input** uses OpenAI's or Gemini's voice model with your key from that provider.
-
-## 💡 Try these
-
-> "Summarize this page in a few bullet points."
-
-> "Compare the three laptops I have open and put the prices and specs in a table."
-
-> "Find a portable Bluetooth speaker on Amazon that is water-resistant, under $50, with at least 10 hours of battery."
-
-> "Extract the top 10 headlines from TechCrunch in the last 24 hours and save them as a CSV file."
-
-## 🚀 Quick Start
-
-1. **Install it** from the [Chrome Web Store](https://chromewebstore.google.com/detail/nanobrowser/imbddededgmcgfhfpcjmijokokekbkal): click `Add to Chrome` and confirm. In Edge, first allow extensions from other stores when Edge asks.
-
-2. **Set it up:** the welcome page opens and helps you connect a cloud provider or a local model. You can also do it later in Settings → Providers.
-
-3. **Use it:** click the Nanobrowser icon in the toolbar, or press `Alt+Shift+N`, to open the side panel on the current tab.
-
-## 🔧 Build from Source
-
-1. **Prerequisites:** [Node.js](https://nodejs.org/) 24 LTS and [pnpm](https://pnpm.io/installation) 10 (`corepack` switches to the pinned 10.34.7).
-
-2. **Clone and build:**
-
-   ```bash
-   git clone https://github.com/nanobrowser/nanobrowser.git
-   cd nanobrowser
-   corepack enable # skip if pnpm 10 is already installed
-   pnpm install
-   pnpm build      # builds the extension into dist/
-   ```
-
-3. **Load it in Chrome or Edge:**
-   - Open `chrome://extensions` (in Edge, `edge://extensions`).
-   - Turn on `Developer mode` (top right).
-   - Click `Load unpacked` and choose the `dist` folder.
-
-Then set it up and use it as in the Quick Start. To update, pull the latest source, run `pnpm build` again, and click the reload icon on the Nanobrowser card in the extensions page.
-
-## 🛠️ Development
-
-```bash
-pnpm dev               # run in development mode, reloads on changes; load dist/ in Chrome
-pnpm zip               # make a release build as a zip file in dist-zip/
-pnpm type-check        # check types
-pnpm lint              # check code style and import rules
-pnpm test              # run the unit tests
-pnpm install-chrome    # install Chrome for Testing, used by the browser tests
-pnpm autorun scenarios # run the browser tests on local test pages, without a window
+```mermaid
+flowchart LR
+  U[User] --> P[Side panel]
+  P --> RM[Run manager]
+  RM --> B[Built-in agent]
+  B --> M[Model provider]
+  B --> L[Browser-control layer]
+  L --> C[Chrome / Edge pages]
+  RM --> V1[OpenCode V1 service]
+  RM --> V2[OpenCode V2 service]
+  V2 -- client MCP: browser tools --> L
+  B -- subagent tool --> V1
+  B -- subagent tool --> V2
 ```
 
-**How it works.** The agent sits on top of a **browser control layer**. The layer looks at the page, acts on it, and reports what happened. It has no AI model in it, so the same input always gives the same result. This makes the agent more reliable:
+Future candidates — Claude Code, Codex, OpenClaw, Hermes Agent — are on the roadmap, not implemented.
 
-- **It clicks the right element.** Each element the agent sees gets an ID that is tied to that exact element. If the page changes, an old ID stops working instead of pointing at something else.
-- **It acts like a real user.** Clicks and typing are real browser input. Before acting, the layer checks that the element is visible, not moving, enabled, and not covered by something else.
-- **It tells the agent what really happened.** Each action is sent only once. The result says whether it went through, whether the page responded, and whether the page reached the expected state.
+## 🚀 Why not just Nanobrowser?
 
-The layer talks to the page only through Chrome's `chrome.debugger` API, and uses Puppeteer to keep track of frames on the page. For developers there is a test panel to try the layer by hand: bind a key to the `open-test-panel` command in `chrome://extensions/shortcuts`.
+BrowserAgent started as [Nanobrowser](https://github.com/nanobrowser/nanobrowser) and kept its best parts (the side panel, the permission model, the deterministic browser-control layer). Then it grew:
 
-[AGENTS.md](AGENTS.md) (also `CLAUDE.md`) explains the design rules, how the repository is laid out and how we work, for people and for AI coding assistants.
+| Area | Nanobrowser | BrowserAgent |
+| --- | --- | --- |
+| Intelligence | Built-in model providers only | Built-in **plus** external OpenCode V1/V2 agents — direct chat *and* delegated subagents |
+| Browser access for external agents | None | V2 agents get BrowserAgent's browser tools through a dynamically registered client-MCP connection, scoped per session |
+| Model setup | Manual per-provider entry | Models auto-import from a connected external agent (provider, model, credentials), deduplicated by endpoint and key |
+| Credentials | Plain storage | Imported provider keys and service passwords are bound to their endpoint; redirects are refused and errors are sanitized |
+| Streaming UI | Text after the turn | Live reasoning folds, tool activity, SubAgent message bubbles (user task, assistant answers, tool states), elapsed time and tool-call counts — per message |
+| Conversation continuity | One loop | Engine sessions reused per conversation; context usage and per-message token/TTFT/throughput stats |
+| SubAgent visibility | — | A SubAgent card with engine label, live progress, failure cause with candidate models, and safe resume after verification |
 
-## 🤝 Contributing
+The full list of changes is in [CHANGELOG-style summary below](#-whats-inside); the code is Apache-2.0, same as upstream.
 
-Contributions of all kinds are welcome:
+## 🏗 Architecture
 
-- **Share prompts and use cases** on our [Discord server](https://discord.gg/NN3ABHggMK).
-- **Give feedback** on how Nanobrowser works for you, on [Discord](https://discord.gg/NN3ABHggMK) or in [GitHub Discussions](https://github.com/nanobrowser/nanobrowser/discussions).
-- **Contribute code**: read [CONTRIBUTING.md](CONTRIBUTING.md), then open a pull request for a bug fix or a feature. [CONTRIBUTING.md](CONTRIBUTING.md#what-a-pull-request-may-not-change) says which files a pull request may not change; ask for a change to one of them in an issue.
+- `src/browser-control/` — the deterministic layer that observes and acts on pages via `chrome.debugger` + Puppeteer frame tracking. No LLM inside; refs fail closed.
+- `src/agent/` — the built-in agent loop: one loop per conversation, context compaction, guards, the `subagent` tool.
+- `src/extension/` — the worker wiring: run manager, permission bridge, SubAgent executor, session state, external engines (V1/V2).
+- `src/opencode-v1/`, `src/opencode-v2/` — HTTP/SSE clients for the external services.
+- `src/llm/` — model providers, credential resolution, streaming.
+- `src/side-panel/`, `src/options/` — the panel and settings UI, three languages.
 
-## 🔒 Security
+The browser-control layer uses one identity per action, fails closed on invalid refs, and retries before dispatch. Page-content boundaries and agent instructions help distinguish page data from instructions, but do not eliminate prompt-injection risk.
 
-If you find a security vulnerability, please **do not** disclose it in public issues, pull requests or discussions. Report it through a [GitHub Security Advisory](https://github.com/nanobrowser/nanobrowser/security/advisories/new), so it can be fixed before it is made public. See [SECURITY.md](SECURITY.md).
+## 🛠 Install
 
-## 💬 Community
+Chrome or Edge, from source (a Web Store listing is planned):
 
-- [Discord](https://discord.gg/Be9BQ6KPdm): chat with the team and the community
-- [X](https://x.com/nanobrowser_ai): updates and announcements
-- [GitHub Discussions](https://github.com/nanobrowser/nanobrowser/discussions): ideas and questions
+```bash
+git clone https://github.com/holny/browser-agent.git
+cd browser-agent
+pnpm install && pnpm build
+```
 
-## 👏 Acknowledgments
+Then in Chrome: `chrome://extensions` → enable Developer mode → **Load unpacked** → pick `dist/`. Keep the folder in one place: the extension ID is derived from its path.
 
-Nanobrowser builds on other great open-source projects:
+## 🔌 Quick start
 
-- [Puppeteer](https://github.com/puppeteer/puppeteer)
-- [Vercel AI SDK](https://github.com/vercel/ai)
-- [WXT](https://wxt.dev)
-- [Browser Use](https://github.com/browser-use/browser-use)
+1. Open the side panel (toolbar icon or `Alt+Shift+N`).
+2. Either add a model provider in Settings → Providers, or connect an external agent (below).
+3. Type a task. Watch the agent work; approve the steps that matter.
 
-Thanks to their creators and contributors.
+## 🤝 Connect an external agent
 
-## 📄 License
+Settings → Agents → Add. Both OpenCode generations work:
 
-Nanobrowser is licensed under the Apache License 2.0. See the [LICENSE](LICENSE) file for details.
+- **V2** (recommended): a running service that speaks the session, event-stream and client-MCP APIs. BrowserAgent attaches its browser tools to the agent's sessions for the run. Requires a service build with the experimental client-MCP endpoint — check the service's docs before assuming a stock release works.
+- **V1**: a running service with sessions, events and per-model endpoints. Direct chat uses the service's own project tools; it does not receive browser tools. V1 keep-alive heartbeats keep the service from idling out.
+
+Both support: HTTP Basic service auth, model import into the built-in provider list, per-agent SubAgent defaults (agent and model), and the shared project directory.
+
+## 🧙 SubAgent delegation
+
+Ask the built-in agent to hand a task to an external agent — summarize a long page, write findings to a file, verify a URL — and the SubAgent card shows the task, the engine, live reasoning and tool activity. On failure the card returns the cause, the failing provider/model, and candidate models; the main agent picks a different model explicitly after verifying no side effects. Unfinished child sessions can be resumed after verification; never blindly retried.
+
+## 🔒 Privacy & security
+
+- Page content is marked with boundaries and the agent is instructed to treat it as data; these mitigations cannot guarantee protection from prompt injection.
+- Keys and service passwords live in `chrome.storage.local`. Imported provider keys and service passwords are bound to their destination; manually configured provider keys are not. A person with access to your browser profile can read them.
+- Consequential browser actions (submit, send, delete, upload) ask in Ask mode; payments, password and one-time-code steps are always yours. Detection is best-effort; enforcement is strict.
+- Telemetry is disabled in this build, including self-builds with a configured PostHog host and key.
+
+Details: [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md).
+
+## 🧪 Development
+
+```bash
+pnpm test          # unit tests
+pnpm lint          # ESLint incl. import rules
+pnpm type-check    # TypeScript
+pnpm build         # build the extension
+pnpm fixtures      # local fixture server (port 8787)
+pnpm autorun <check>[,<check>…]   # browser checks in Chrome for Testing
+```
+
+Node 24 LTS, pnpm 10.34.7, WXT 0.21.4. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## 📦 What's inside (the short list)
+
+- Direct V1/V2 conversations with session reuse, reasoning streams, tool cards and per-message stats
+- SubAgent tool with live child conversation, engine label, elapsed/tool-call metrics, failure diagnostics and safe resume
+- V2 client-MCP registration: browser tools scoped to the run's session
+- Model auto-import from external agents with endpoint-bound credentials and redirect/echo protection
+- External permission and question cards (V1) bridged into the panel
+- Shared project directory across agents, with reconnection reconciliation
+- Turn-wide answer copy, context usage bar, model pickers per agent kind
+
+## ⚖️ License & attribution
+
+Apache-2.0 — see [LICENSE](LICENSE). BrowserAgent is an independent fork of [Nanobrowser](https://github.com/nanobrowser/nanobrowser) (Apache-2.0); its browser-control layer design and permission model build on that work. Puppeteer, the Vercel AI SDK and WXT do the heavy lifting underneath. "OpenCode" refers to the open-source project at github.com/sst/opencode; BrowserAgent is not affiliated with it.
+
+## 🗺 Roadmap
+
+- Claude Code, Codex, OpenClaw, Hermes Agent adapters
+- Web Store listing
+- More locales

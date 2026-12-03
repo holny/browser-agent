@@ -3,7 +3,7 @@
 // audio is kept.
 import { voiceModelsFor } from '@src/llm/transcribe';
 import type { TranscriptionSpec } from '@src/llm/transcribe';
-import { findProvider } from '@src/store/settings';
+import { findProvider, resolveProviderApiKey } from '@src/store/settings';
 import type { ProviderConfig, Settings } from '@src/store/settings';
 
 /** A recording stops by itself after two minutes, and is then transcribed. */
@@ -19,7 +19,7 @@ export function voiceSetup(
 ): TranscriptionSpec | null {
   const ref = settings.voiceModel;
   const provider = ref ? findProvider(providers, ref.providerId) : null;
-  const apiKey = provider ? keys[provider.id]?.trim() : '';
+  const apiKey = provider ? resolveProviderApiKey(keys, provider)?.trim() : '';
   if (!ref || !provider || !apiKey || !voiceModelsFor(provider.kind).some(m => m.id === ref.model)) return null;
   return { kind: provider.kind, modelName: ref.model, apiKey, baseUrl: provider.baseUrl };
 }

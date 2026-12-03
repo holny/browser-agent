@@ -17,7 +17,7 @@ export type {
   SelectedOption,
 } from './source';
 
-export const PROBE_WORLD_NAME = 'nanobrowser-probe';
+export const PROBE_WORLD_NAME = 'agent-browser-probe';
 
 /** Evaluated in the isolated world; defines globalThis.__nbProbe there. */
 export const PROBE_SOURCE = `(${probeMain.toString()})();`;

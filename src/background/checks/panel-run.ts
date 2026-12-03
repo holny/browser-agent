@@ -47,7 +47,7 @@ defineCheck({
         'Also count the words',
       );
       // The queue is in the run record too, so a worker restart would hand it back.
-      const scope = (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+      const scope = (await chrome.storage.session.get('agent.scope'))['agent.scope'] as
         { tabs: Record<string, { conversationId: string }> } | undefined;
       const stored = await getRun(scope?.tabs[id]?.conversationId ?? '');
       report.queueStored = !!stored?.steering.some(q => q.text === 'Also count the words');
@@ -94,7 +94,7 @@ defineCheck({
       await until(status, s => s === 'Stopped', 'stopped');
       report.historyOpenAfterStop = !(await panel(id, 'read')).disabled?.includes('History');
       // Stop says so in the transcript, and the next run's model is told the last one was stopped.
-      report.stopNotice = (await panel(id, 'read')).body.includes('What should Nanobrowser do instead?');
+      report.stopNotice = (await panel(id, 'read')).body.includes(`What should BrowserAgent do instead?`);
       await panel(id, 'type-send', { text: 'Carry on' });
       await waitForText(id, 'Carried on after Stop.');
       const afterStop = (await (await fetch('http://localhost:8787/__llm/requests')).json()) as unknown[];
@@ -102,8 +102,8 @@ defineCheck({
       await until(status, s => s === 'Done', 'done 3');
 
       // 4. The turn cap and Continue.
-      const settings = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
-      await chrome.storage.local.set({ 'nb.settings': { ...settings, turnCap: 1 } });
+      const settings = (await chrome.storage.local.get('agent.settings'))['agent.settings'] ?? {};
+      await chrome.storage.local.set({ 'agent.settings': { ...settings, turnCap: 1 } });
       await scriptReplies([
         { toolCalls: [{ name: 'read', input: {} }] },
         { toolCalls: [{ name: 'done', input: { outcome: 'partial', summary: 'Stopped at the limit.' } }] },
@@ -111,7 +111,7 @@ defineCheck({
       ]);
       await panel(id, 'type-send', { text: 'A long task' });
       report.capped = (await until(body, b => b.includes('stopped at its turn limit'), 'capped')).includes('Continue');
-      await chrome.storage.local.set({ 'nb.settings': { ...settings, turnCap: 100 } });
+      await chrome.storage.local.set({ 'agent.settings': { ...settings, turnCap: 100 } });
       await panel(id, 'click', { label: 'Continue' });
       await waitForText(id, 'Continued.');
       report.image = await chrome.tabs.captureVisibleTab(view.windowId, { format: 'png' });

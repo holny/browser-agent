@@ -13,7 +13,7 @@ defineCheck({
   async run() {
     await seedFixtureModel();
     await chrome.storage.local.set({
-      'nb.providers': [
+      'agent.providers': [
         {
           ...FIXTURE_PROVIDER,
           kind: 'ollama',
@@ -34,7 +34,7 @@ defineCheck({
       if (stored.detectedContext !== 12_288) throw new Error(JSON.stringify(report));
       return report;
     } finally {
-      await chrome.storage.local.set({ 'nb.providers': [FIXTURE_PROVIDER] });
+      await chrome.storage.local.set({ 'agent.providers': [FIXTURE_PROVIDER] });
       await chrome.tabs.remove(tab.id!).catch(() => undefined);
     }
   },

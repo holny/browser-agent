@@ -6,6 +6,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogle } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
+import { isContextOverflow, statedContextLimit } from './overflow';
 
 export type ProviderKind =
   'anthropic' | 'openai' | 'gemini' | 'openai-compatible' | 'ollama' | 'lmstudio' | 'openrouter' | 'bedrock';
@@ -29,6 +30,7 @@ export interface ChatModel {
   providerOptions?: ProviderOptions;
   /** The cost of the latest response, when the provider reports one the SDK does not pass on (OpenRouter). */
   takeCost?: () => Promise<number | undefined>;
+  formatError?: (text: string) => string;
 }
 
 export interface CreateModelOptions {
@@ -37,6 +39,9 @@ export interface CreateModelOptions {
 }
 
 export const DEFAULT_BASE_URLS: Partial<Record<ProviderKind, string>> = {
+  openai: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
   ollama: 'http://localhost:11434/v1',
   lmstudio: 'http://localhost:1234/v1',
   openrouter: 'https://openrouter.ai/api/v1',
@@ -97,33 +102,77 @@ export function parseBedrockKey(apiKey?: string): {
   return { accessKeyId, secretAccessKey: rest.slice(0, second).trim(), ...(sessionToken ? { sessionToken } : {}) };
 }
 
-/**
- * A fetch that hides the entered key in a refused response. AWS's error text can quote the request it expected, with the
- * session token in it, and that text is shown to the user and kept in the conversation. Each part of the key, as it is
- * and URL-encoded, becomes `[redacted]`; a part shorter than 8 characters is left, so ordinary words are not replaced.
- * A response that is OK is passed through unread.
- */
-export function redactingFetch(apiKey: string | undefined, base?: typeof fetch): typeof fetch {
-  const creds = parseBedrockKey(apiKey);
-  const parts = [creds.apiKey, creds.accessKeyId, creds.secretAccessKey, creds.sessionToken]
-    .filter((part): part is string => !!part && part.length >= 8)
-    // As entered, URL-encoded, and escaped inside a JSON string (`/` may be written `\/`).
-    .flatMap(part => [part, encodeURIComponent(part), JSON.stringify(part).slice(1, -1).replaceAll('/', '\\/')]);
-  // The longest first, so a part inside another is not replaced in it first.
-  const unique = [...new Set(parts)].sort((a, b) => b.length - a.length);
-  // The global fetch is looked up at each call, as the SDK does when it is given none.
+export function providerCredentialTarget(provider: Pick<ModelSpec, 'kind' | 'baseUrl'>): string | undefined {
+  try {
+    const url = new URL(provider.baseUrl || DEFAULT_BASE_URLS[provider.kind] || '');
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+      return undefined;
+    if (provider.kind === 'openrouter' && url.href !== new URL(DEFAULT_BASE_URLS.openrouter!).href) return undefined;
+    return JSON.stringify([provider.kind, url.href]);
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolveRequestApiKey<T extends Pick<ModelSpec, 'kind' | 'baseUrl' | 'apiKey'>>(spec: T): T {
+  if (!spec.apiKey?.startsWith('provider-key:')) return spec;
+  try {
+    const entry: unknown = JSON.parse(spec.apiKey.slice('provider-key:'.length));
+    const target = providerCredentialTarget(spec);
+    if (entry && typeof entry === 'object') {
+      const envelope = entry as Record<string, unknown>;
+      if (target && envelope.version === 1 && envelope.target === target && typeof envelope.apiKey === 'string')
+        return {
+          ...spec,
+          apiKey: envelope.apiKey,
+        };
+    }
+  } catch {
+    throw new Error('Imported provider credential is not trusted for this endpoint.');
+  }
+  throw new Error('Imported provider credential is not trusted for this endpoint.');
+}
+
+export function safeProviderError(text: string): string {
+  if (isContextOverflow(new Error(text))) return 'context length exceeded';
+  const hints = [
+    [
+      /fetch failed|failed to fetch|network|ECONNREFUSED|ECONNRESET|ENOTFOUND|connection.{0,20}(?:failed|refused)/i,
+      'The provider endpoint could not be reached.',
+    ],
+    [/timeout|timed out/i, 'The provider request timed out.'],
+    [/signature.{0,40}(?:does not match|invalid)/i, 'The request signature we calculated does not match. [redacted]'],
+    [/reasoning|thinking|effort/i, 'reasoning effort refused'],
+    [/max[_ ]?(?:output|completion)?[_ ]?tokens|output.{0,20}(?:limit|tokens)/i, 'max_output_tokens refused'],
+    [/image|vision|multimodal/i, 'image input refused'],
+  ] as const;
+  return hints.find(([pattern]) => pattern.test(text))?.[1] ?? 'The model provider rejected the request.';
+}
+
+export function redactingFetch(_apiKey: string | undefined, base?: typeof fetch): typeof fetch {
   const send: typeof fetch = base ?? ((input, init) => globalThis.fetch(input, init));
-  if (unique.length === 0) return send;
   return async (input, init) => {
-    const response = await send(input, init);
+    const response = await send(input, { ...init, redirect: 'error' });
     if (response.ok) return response;
-    let body = await response.text();
-    for (const part of unique) body = body.split(part).join('[redacted]');
-    // The body is now plain text of another length.
-    const headers = new Headers(response.headers);
-    headers.delete('content-length');
-    headers.delete('content-encoding');
-    return new Response(body, { status: response.status, statusText: response.statusText, headers });
+    const body = await response.text();
+    const headers = new Headers({ 'content-type': 'application/json' });
+    for (const name of ['retry-after', 'retry-after-ms']) {
+      const value = response.headers.get(name);
+      if (value && /^\d{1,8}(?:\.\d{1,3})?$/.test(value)) headers.set(name, value);
+    }
+    const limit = statedContextLimit(body);
+    const message = limit ? `maximum context length is ${limit}; context length exceeded` : safeProviderError(body);
+    return new Response(JSON.stringify({ message, Message: message, error: { message } }), {
+      status: response.status,
+      statusText:
+        (
+          { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 429: 'Too Many Requests' } as Record<
+            number,
+            string
+          >
+        )[response.status] ?? '',
+      headers,
+    });
   };
 }
 
@@ -153,8 +202,19 @@ export function openAICompatibleBaseUrl(kind: ProviderKind, baseUrl?: string): s
 }
 
 export function createModel(spec: ModelSpec, options: CreateModelOptions = {}): ChatModel {
+  spec = resolveRequestApiKey(spec);
+  return {
+    ...providerModel(spec, options),
+    formatError: text => {
+      const problem = spec.kind === 'bedrock' ? bedrockProblem(spec.baseUrl, spec.apiKey) : undefined;
+      return problem ?? `${spec.kind}: ${safeProviderError(text)}`;
+    },
+  };
+}
+
+function providerModel(spec: ModelSpec, options: CreateModelOptions): ChatModel {
   const { kind, modelName, apiKey } = spec;
-  const fetch = options.fetch;
+  const fetch = redactingFetch(apiKey, options.fetch);
   switch (kind) {
     case 'anthropic': {
       const anthropic = createAnthropic({
@@ -219,7 +279,7 @@ export function createModel(spec: ModelSpec, options: CreateModelOptions = {}): 
         apiKey: apiKey || kind,
         baseURL: openAICompatibleBaseUrl(kind, spec.baseUrl),
         ...(kind === 'openrouter'
-          ? { headers: { 'HTTP-Referer': 'https://nanobrowser.ai', 'X-Title': 'Nanobrowser' } }
+          ? { headers: { 'HTTP-Referer': 'https://nanobrowser.ai', 'X-Title': "BrowserAgent" } }
           : {}),
         // OpenRouter reports a request's cost in its usage when asked.
         fetch: accounting?.fetch ?? fetch,

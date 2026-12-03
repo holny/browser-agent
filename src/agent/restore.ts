@@ -63,7 +63,7 @@ export function planRestore(run: RunRecord, branch: Entry[]): RestorePlan {
     results.push({
       toolCallId: call.toolCallId,
       toolName: call.toolName,
-      text: kind === 'read' ? INTERRUPTED_READ : INTERRUPTED_MUTATION,
+      text: kind === 'read' && call.toolName !== 'subagent' ? INTERRUPTED_READ : INTERRUPTED_MUTATION,
       isError: true,
     });
   }

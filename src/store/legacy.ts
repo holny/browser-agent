@@ -2,6 +2,7 @@
 // still there: the worker moves what it can on its first start (src/extension/upgrade.ts), and the old conversations
 // stay until the user exports or deletes them in Settings → Data.
 import { createStorage } from './storage';
+import { STORAGE_PREFIX } from './identifiers';
 
 /** The old version's keys other than its conversations. All are removed once the move is stored. */
 export const OLD_KEYS = [
@@ -41,7 +42,7 @@ export interface UpgradeRecord {
   dismissed: boolean;
 }
 
-export const UPGRADE_KEY = 'nb.upgrade';
+export const UPGRADE_KEY = `${STORAGE_PREFIX}.upgrade`;
 
 export const upgradeStorage = createStorage<UpgradeRecord | null>(UPGRADE_KEY, null, { liveUpdate: true });
 

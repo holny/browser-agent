@@ -35,6 +35,8 @@ export type PanelCommand =
       attachments: AttachmentRef[];
       context: ContextRef[];
       mode: PermissionMode;
+      /** 本对话选择的智能体；缺省用设置里的默认。 */
+      agentId?: string;
       /** The conversation's model and effort: the worker writes them as its live pair. */
       model: ModelRef | null;
       reasoning: ReasoningEffort;
@@ -59,6 +61,9 @@ export type PanelCommand =
   | { type: 'edit' | 'restart'; conversationId: string; entryId: string; text?: string }
   | { type: 'retry'; conversationId: string }
   | { type: 'set-mode'; conversationId: string; mode: PermissionMode }
+  /** 本对话选择运行的智能体；缺省用设置里的默认。 */
+  | { type: 'set-agent'; conversationId: string; agentId: string }
+  | { type: 'set-session-agent-kind'; conversationId: string; kind: string }
   /** Writes the conversation's live pair, and the settings: the latest choice is the default. */
   | { type: 'set-model'; conversationId: string; model: ModelRef; reasoning: ReasoningEffort }
   | { type: 'history'; query?: string }
@@ -78,6 +83,30 @@ export type PanelCommand =
   | { type: 'voice-used' };
 
 /** A tool row of the activity block. */
+export interface ChildMessage {
+  id: string;
+  sessionId: string;
+  role?: 'user' | 'assistant';
+  text: string;
+  type?: 'text' | 'reasoning' | 'tool';
+  tool?: string;
+  status?: 'preparing' | 'running' | 'done' | 'failed' | 'skipped';
+  title?: string;
+  startedAt?: number;
+  finishedAt?: number;
+}
+
+export interface ChildDisplay {
+  messages: ChildMessage[];
+  targetKind?: 'opencode-v1' | 'opencode-v2';
+  toolCalls?: number;
+  startedAt?: number;
+  finishedAt?: number;
+  phase?: string;
+  truncated?: boolean;
+  error?: string;
+}
+
 export interface ToolRow {
   toolCallId: string;
   tool: string;
@@ -87,6 +116,9 @@ export interface ToolRow {
   result?: unknown;
   /** The text the model saw. */
   text?: string;
+  /** The tool's own output (external engines' command output, summaries); shown on expand. */
+  output?: string;
+  child?: ChildDisplay;
   /** How a write was allowed. */
   allowedBy?: 'user' | 'site-rule' | 'auto';
   /** A screenshot's thumbnail, as a data URL. */
@@ -125,11 +157,22 @@ export type DisplayEntry =
   | {
       kind: 'assistant';
       id: string;
+      summaryOf?: string;
       text: string;
+      /** Which brain answered: 'builtin' or the external agent's id. */
+      agentId?: string;
+      /** The model's thinking, shown collapsed; absent when the engine did not report any. */
+      reasoning?: string;
       at: string;
       model?: ModelRef;
       usage?: Usage;
       durationMs?: number;
+      /** Time to first token, as the engine reported. */
+      ttftMs?: number;
+      /** Output tokens per second, as the engine reported. */
+      tps?: number;
+      /** Cache hit rate 0..1, as the service reported. */
+      cacheRate?: number;
       /** When the run that wrote the reply began. */
       runStartedAt?: string;
       stopReason?: string;
@@ -141,12 +184,28 @@ export type DisplayEntry =
 
 export interface OpenPrompt {
   id: string;
-  kind: 'write-card' | 'handover' | 'ask-takeover' | 'ask-input' | 'save-file' | 'confirm';
+  kind:
+    | 'write-card'
+    | 'handover'
+    | 'ask-takeover'
+    | 'ask-input'
+    | 'save-file'
+    | 'confirm'
+    | 'agent-permission'
+    | 'agent-question';
   conversationId: string;
   tabId?: number;
   /** Everything the card shows; fixed titles and lines are the panel's own strings. */
   data: Record<string, unknown>;
   openedAt: string;
+}
+
+export interface AgentPermissionData {
+  tool?: unknown;
+  action?: unknown;
+  resources?: unknown;
+  pattern?: unknown;
+  canRemember?: boolean;
 }
 
 export interface ConversationSummary {
@@ -178,9 +237,9 @@ export type AgentEvent =
   | { type: 'turn_start'; turn: number }
   | { type: 'turn_end'; turn: number }
   /** A model reply begins streaming. */
-  | { type: 'message_start'; id: string }
+  | { type: 'message_start'; id: string; agentId?: string }
   /** The text so far of the streaming reply (deltas coalesced to about 50 ms). */
-  | { type: 'message_update'; id: string; text: string }
+  | { type: 'message_update'; id: string; text: string; reasoning?: string; agentId?: string }
   /** An entry was written: the panel adds or replaces it by id. */
   | { type: 'message_end'; entry: DisplayEntry }
   | { type: 'tool_execution_start'; messageId: string; row: ToolRow }
@@ -210,7 +269,7 @@ export type PanelEventBody =
       queue: QueuedMessage[];
       prompts: OpenPrompt[];
       /** The reply streaming now, if any. */
-      streaming?: { id: string; text: string };
+      streaming?: { id: string; text: string; reasoning?: string; agentId?: string };
       /** The live pair from `storage.session`; absent when there is none and the panel makes one. */
       live?: LivePair;
     }
@@ -218,7 +277,7 @@ export type PanelEventBody =
   | { type: 'usage'; turn: Usage; total: Usage }
   | { type: 'history'; items: ConversationSummary[] }
   | { type: 'tabs'; tabs: ScopeTab[] }
-  /** Text the user selected with "Ask Nanobrowser about this": a quote chip in the composer. */
+  /** Text the user selected with the ask-about-this context-menu item: a quote chip in the composer. */
   | { type: 'selection'; text: string; url: string; title: string }
   /** A file the worker made for the composer (a screenshot of the tab), with a thumbnail. */
   | { type: 'attached'; ref: AttachmentRef; preview?: string }
@@ -233,4 +292,4 @@ export type PanelEvent = PanelEventBody & { seq: number; conversationId: string 
  * Settings → Data deletes everything through the worker, which stops running tasks first:
  * `{ type: DATA_REQUEST, op: 'delete-all' }`, answered with `{ ok: true }`.
  */
-export const DATA_REQUEST = 'nb.data';
+export const DATA_REQUEST = 'agent.data';

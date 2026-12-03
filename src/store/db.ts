@@ -3,6 +3,7 @@
 import { openDB } from 'idb';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { Conversation, Entry, RunRecord, StoredBlob, StoredShortcut } from './types';
+import { DB_NAME as DB_NAME_AGENT } from './identifiers';
 
 export interface NanoDB extends DBSchema {
   conversations: { key: string; value: Conversation; indexes: { updatedAt: string } };
@@ -12,7 +13,7 @@ export interface NanoDB extends DBSchema {
   shortcuts: { key: string; value: StoredShortcut };
 }
 
-export const DB_NAME = 'nanobrowser';
+export const DB_NAME = DB_NAME_AGENT;
 export const DB_VERSION = 1;
 
 let opening: Promise<IDBPDatabase<NanoDB>> | null = null;

@@ -471,7 +471,7 @@ describe('listModels', () => {
     await expect(
       listModels({ kind: 'bedrock', apiKey: 'bedrock-key', baseUrl: 'eu-west-1' }, fetch),
     ).rejects.toMatchObject({
-      message: '403 not authorized to perform: bedrock:ListFoundationModels',
+      message: '403 The model provider rejected the request.',
       status: 403,
       originRefused: false,
     });
@@ -485,7 +485,7 @@ describe('listModels', () => {
         Response.json({ message: `Signature mismatch. x-amz-security-token:${quoted}` }, { status: 403 }),
       ) as unknown as typeof globalThis.fetch;
       const error = (await listModels({ kind: 'bedrock', apiKey, baseUrl: 'eu-west-1' }, fetch).catch(e => e)) as Error;
-      expect(error.message).toBe('403 Signature mismatch. x-amz-security-token:[redacted]');
+      expect(error.message).toBe('403 The model provider rejected the request.');
     }
   });
 
@@ -494,7 +494,7 @@ describe('listModels', () => {
       Response.json({ message: 'The security token included in the request is invalid.' }, { status: 403 }),
     ) as unknown as typeof globalThis.fetch;
     await expect(listModels({ kind: 'bedrock', apiKey: 'bedrock-key', baseUrl: 'eu-west-1' }, fetch)).rejects.toThrow(
-      '403 The security token included in the request is invalid.',
+      '403 The model provider rejected the request.',
     );
   });
 
@@ -534,7 +534,7 @@ describe('listModels', () => {
     ) as unknown as typeof globalThis.fetch;
     await expect(listModels({ kind: 'openai', apiKey: 'wrong' }, fetch)).rejects.toMatchObject({
       status: 401,
-      message: '401 Incorrect API key provided',
+      message: '401 The model provider rejected the request.',
       originRefused: false,
     });
   });

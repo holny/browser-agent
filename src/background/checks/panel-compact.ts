@@ -14,9 +14,9 @@ defineCheck({
     // A small window, so three long answers are enough to have an older part. Every run has the full tool list (about
     // 9,000 tokens with the system prompt): in 24k, two answers of about 2,850 tokens stay under the threshold (65%),
     // and three are more than the recent part (30%).
-    const settings = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
+    const settings = (await chrome.storage.local.get('agent.settings'))['agent.settings'] ?? {};
     await chrome.storage.local.set({
-      'nb.providers': [
+      'agent.providers': [
         { ...FIXTURE_PROVIDER, models: [{ name: 'fixture-model', overrides: { contextWindow: 24_576 } }] },
       ],
     });
@@ -59,7 +59,7 @@ defineCheck({
       if (failed.length) throw new Error(JSON.stringify({ ...report, image: undefined }));
       return report;
     } finally {
-      await chrome.storage.local.set({ 'nb.providers': [FIXTURE_PROVIDER], 'nb.settings': settings });
+      await chrome.storage.local.set({ 'agent.providers': [FIXTURE_PROVIDER], 'agent.settings': settings });
       await chrome.tabs.remove(id).catch(() => undefined);
     }
   },

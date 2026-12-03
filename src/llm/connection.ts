@@ -11,6 +11,7 @@ import {
   openAICompatibleBaseUrl,
   parseBedrockKey,
   redactingFetch,
+  resolveRequestApiKey,
 } from './providers';
 import type { CreateModelOptions, ModelSpec, ProviderKind } from './providers';
 import { isOriginRefused } from './errors';
@@ -204,6 +205,7 @@ export function bedrockRequest(
   spec: Pick<ModelSpec, 'apiKey' | 'baseUrl'>,
   fetchFn: typeof fetch,
 ): (path: string) => Promise<Record<string, unknown>> {
+  spec = resolveRequestApiKey({ ...spec, kind: 'bedrock' });
   const problem = bedrockProblem(spec.baseUrl, spec.apiKey);
   if (problem) throw new Error(problem);
   const region = bedrockRegion(spec.baseUrl)!;
@@ -231,8 +233,12 @@ export function bedrockRequest(
       });
     }
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { message?: unknown; Message?: unknown } | null;
-      const text = body?.message ?? body?.Message;
+      const body = (await response.json().catch(() => null)) as {
+        message?: unknown;
+        Message?: unknown;
+        error?: { message?: unknown };
+      } | null;
+      const text = body?.message ?? body?.Message ?? body?.error?.message;
       const reason = typeof text === 'string' ? text : response.statusText;
       throw Object.assign(new Error(`${response.status} ${reason}`.trim()), {
         status: response.status,
@@ -240,7 +246,9 @@ export function bedrockRequest(
         originRefused: false,
       });
     }
-    return (await response.json()) as Record<string, unknown>;
+    return (await response.json().catch(() => {
+      throw new Error('The model provider returned invalid JSON');
+    })) as Record<string, unknown>;
   };
 }
 
@@ -309,10 +317,12 @@ export async function listModels(
   spec: Pick<ModelSpec, 'kind' | 'apiKey' | 'baseUrl'>,
   fetchFn: typeof fetch = fetch,
 ): Promise<ModelList> {
+  spec = resolveRequestApiKey(spec);
+  const send = redactingFetch(spec.apiKey, fetchFn);
   const get = async (url: string, headers: Record<string, string> = {}) => {
     let response: Response;
     try {
-      response = await fetchFn(url, { headers });
+      response = await send(url, { headers });
     } catch (error) {
       throw Object.assign(new Error(`Could not reach ${new URL(url).host}`), { originRefused: isOriginRefused(error) });
     }
@@ -325,7 +335,9 @@ export async function listModels(
         originRefused: response.status === 403,
       });
     }
-    return response.json() as Promise<Record<string, unknown>>;
+    return response.json().catch(() => {
+      throw new Error('The model provider returned invalid JSON');
+    }) as Promise<Record<string, unknown>>;
   };
   let entries: Array<[string, ListEntry]>;
   switch (spec.kind) {
@@ -410,7 +422,7 @@ export async function detectContext(
   const root = (openAICompatibleBaseUrl(spec.kind, spec.baseUrl) ?? '').replace(/\/v1$/, '');
   const json = async (url: string, init?: RequestInit) => {
     try {
-      const response = await fetchFn(url, init);
+      const response = await fetchFn(url, { ...init, redirect: 'error' });
       return response.ok ? ((await response.json()) as Record<string, unknown>) : null;
     } catch {
       return null;

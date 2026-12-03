@@ -98,6 +98,6 @@ describe('activity status line', () => {
         /data-role="assistant"[\s\S]*?aria-label="Copy"/g,
       )?.length ?? 0;
     expect(lines({ waiting: false })).toBe(0);
-    expect(lines()).toBe(2);
+    expect(lines()).toBe(1);
   });
 });

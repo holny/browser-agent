@@ -1,8 +1,9 @@
 // Shortcuts: saved prompts the user starts with `/`. Each is stored as the text of an Agent Skills file (`SKILL.md`):
-// YAML front matter with `name` and `description`, the Nanobrowser fields under `metadata.nanobrowser`, then the
+// YAML front matter with `name` and `description`, the product's fields under the shortcut metadata key, then the
 // prompt. Only this module writes the files, so the parser reads the subset it writes: scalars, nested maps by
 // indentation, and quoted strings.
 import { db } from './db';
+import { SHORTCUT_META_KEY } from './identifiers';
 import { newId } from './conversations';
 import type { ModelRef, PermissionMode, StoredShortcut } from './types';
 
@@ -63,7 +64,7 @@ export function toSkillMd(s: Shortcut): string {
   if (s.startUrl) meta.push(`    start-url: ${scalar(s.startUrl)}`);
   if (s.mode) meta.push(`    mode: ${s.mode}`);
   if (s.model) meta.push(`    provider: ${scalar(s.model.providerId)}`, `    model: ${scalar(s.model.model)}`);
-  if (meta.length) lines.push('metadata:', '  nanobrowser:', ...meta);
+  if (meta.length) lines.push('metadata:', `  ${SHORTCUT_META_KEY}:`, ...meta);
   lines.push('---', s.text.replace(/\s+$/, ''), '');
   return lines.join('\n');
 }
@@ -114,8 +115,10 @@ export function parseSkillMd(text: string): Shortcut | null {
   const yaml = parseYaml(match[1].split(/\r?\n/));
   const name = str(yaml.name);
   if (!name) return null;
-  const meta = typeof yaml.metadata === 'object' ? yaml.metadata.nanobrowser : undefined;
-  const nb = typeof meta === 'object' ? meta : {};
+  const meta = typeof yaml.metadata === 'object' ? yaml.metadata[SHORTCUT_META_KEY] : undefined;
+  // The upstream Nanobrowser release wrote its fields under `metadata.nanobrowser`; keep reading them.
+  const legacy = meta ?? (typeof yaml.metadata === 'object' ? yaml.metadata.nanobrowser : undefined);
+  const nb = typeof legacy === 'object' ? legacy : {};
   const mode = str(nb.mode);
   const provider = str(nb.provider);
   const model = str(nb.model);

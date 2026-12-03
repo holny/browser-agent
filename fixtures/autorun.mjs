@@ -50,7 +50,13 @@ if (!flag('--no-build')) {
   execFileSync('corepack', ['pnpm', 'exec', 'wxt', 'build'], {
     cwd: root,
     stdio: ['ignore', 'ignore', 'inherit'],
-    env: { ...process.env, WXT_AUTORUN_URL: base, ...(productPermissions ? { WXT_PRODUCT_PERMISSIONS: '1' } : {}) },
+    env: {
+      ...process.env,
+      WXT_AUTORUN_URL: base,
+      // The browser checks exercise the built-in agent's flow, so the autorun build turns its surface on.
+      VITE_BUILTIN_AGENT: '1',
+      ...(productPermissions ? { WXT_PRODUCT_PERMISSIONS: '1' } : {}),
+    },
   });
 }
 

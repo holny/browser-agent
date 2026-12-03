@@ -7,7 +7,7 @@ import type { ModelMessage, ToolCallRequest, TurnResult } from '@src/llm';
 import { activeBranch, appendEntry, getEntries, newId, putEntry } from '@src/store/conversations';
 import type { Entry, EntryOf, GuardState, MessagePart, PermissionMode, RunStatus, Usage } from '@src/store/types';
 import { addUsage, ZERO_USAGE } from '@src/store/types';
-import type { AgentEvent, ToolRow } from '@src/ui/protocol';
+import type { AgentEvent, ChildDisplay, ToolRow } from '@src/ui/protocol';
 import { contextChars, toModelMessages } from './context';
 import { browserState } from './header';
 import { assistantDisplay, userDisplay } from './display';
@@ -40,7 +40,7 @@ export const REASONING_DROPPED = 'This model did not take the reasoning setting;
 /** The notice when the model refused images. */
 export const IMAGES_DROPPED = 'This model did not take images; continuing without them.';
 /** The notice when the user pressed Stop. */
-export const STOPPED_BY_USER = 'Stopped · What should Nanobrowser do instead?';
+export const STOPPED_BY_USER = 'Stopped · What should BrowserAgent do instead?';
 /** The note the model reads after Stop, so the next run knows the last one was cut short. */
 export const STOPPED_NOTE =
   'the user stopped the run; the page may have changed. Follow their next message, and observe before acting.';
@@ -68,6 +68,8 @@ export interface LoopOptions {
   signal: AbortSignal;
   emit: (event: AgentEvent) => void;
   turnCap: number;
+  /** Which brain answers: 'builtin' or the external agent's id, stamped on stored replies. */
+  agentId?: string;
   /** The conversation's mode, for the page header; only the user changes it. */
   mode?: () => PermissionMode;
   now?: () => Date;
@@ -78,10 +80,12 @@ export interface LoopOptions {
   takeSteering?: () => string[];
   /** Makes a small thumbnail of a screenshot for the activity block; none when absent. */
   thumbnail?: (base64: string, mimeType: string) => Promise<string | undefined>;
-  /** Runs an agent tool (read_attachment, save_file); `done` is the loop's own. */
+  /** Runs an agent tool (read_attachment, save_file, task); `done` is the loop's own. */
   agentTool?: (
     call: ToolCallRequest,
     signal: AbortSignal,
+    /** 长任务（task）的活体上报：更新工具行 output（尾部流水），节流由执行器负责。 */
+    report?: (output: ChildDisplay) => void,
   ) => Promise<{ text: string; isError: boolean; result?: unknown }>;
 }
 
@@ -96,6 +100,8 @@ export interface LoopEnd {
   summary?: string;
   usage: Usage;
   turns: number;
+  /** The external engine's session that ran this turn, for the conversation's session reuse. */
+  sessionId?: string;
 }
 
 /** What a call returned, as the loop handles it. */
@@ -104,6 +110,7 @@ export interface CallOutcome {
   kind: ToolKind;
   text: string;
   isError: boolean;
+  child?: ChildDisplay;
   /** The layer's result, for layer tools that ran. */
   result?: Result;
   skipped?: boolean;
@@ -199,7 +206,7 @@ export class AgentLoop {
   }
 
   constructor(readonly options: LoopOptions) {
-    this.writer = new RunWriter(options.conversationId, options.runId);
+    this.writer = new RunWriter(options.conversationId, options.runId, options.agentId);
     this.guards = new Guards(options.restore?.guards);
     if (options.restore) this.#debt = options.restore.debt.map(d => ({ ...d }));
     this.#toolNames = new Set(options.tools.map(t => t.name));
@@ -848,10 +855,10 @@ export class AgentLoop {
         if (end) {
           // done's summary is the answer the user reads, written as the agent's message.
           if (end.summary) {
-            const entry = await this.writer.message({
-              role: 'assistant',
-              parts: [{ type: 'text', text: end.summary }],
-            });
+            const entry = await this.writer.message(
+              { role: 'assistant', parts: [{ type: 'text', text: end.summary }] },
+              { meta: { summaryOf: this.#replyId } },
+            );
             emit({ type: 'message_end', entry: assistantDisplay(entry) });
           }
           return this.#end(end);
@@ -879,8 +886,10 @@ export class AgentLoop {
     const { emit, model, signal } = this.options;
     const { messages, tools } = request;
     const id = newId();
-    emit({ type: 'message_start', id });
+    emit({ type: 'message_start', id, ...(this.options.agentId ? { agentId: this.options.agentId } : {}) });
     let text = '';
+    this.#earlyChildren.clear();
+    this.#replyId = id;
     const { reasoning, noneRetry } = turnEffort(model);
     const reply = await streamTurn({
       chat: model.chat,
@@ -891,9 +900,24 @@ export class AgentLoop {
       reasoning,
       noneRetry,
       signal,
+      onToolInputStart: call => {
+        if (call.toolName !== 'subagent' || this.#earlyChildren.has(call.toolCallId)) return;
+        const child: ChildDisplay = { messages: [], toolCalls: 0, startedAt: Date.now(), phase: 'preparing' };
+        this.#earlyChildren.set(call.toolCallId, child);
+        emit({
+          type: 'tool_execution_start',
+          messageId: id,
+          row: { toolCallId: call.toolCallId, tool: call.toolName, args: {}, status: 'running', child },
+        });
+      },
       onTextDelta: delta => {
         text += delta;
-        emit({ type: 'message_update', id, text });
+        emit({
+          type: 'message_update',
+          id,
+          text,
+          ...(this.options.agentId ? { agentId: this.options.agentId } : {}),
+        });
       },
     });
     learnFrom(model, reply);
@@ -905,6 +929,15 @@ export class AgentLoop {
       this.#reported = { input: reply.usage.input, chars: request.chars };
     }
     const parts: MessagePart[] = [];
+    const settled: ToolCallRequest[] = [];
+    for (const [toolCallId] of this.#earlyChildren) {
+      if (reply.finish !== 'aborted' && !reply.error && reply.toolCalls.some(c => c.toolCallId === toolCallId))
+        continue;
+      const call = { toolCallId, toolName: 'subagent', input: {} };
+      settled.push(call);
+      parts.push({ type: 'tool-call', ...call });
+    }
+    if (reply.reasoning) parts.push({ type: 'reasoning', text: reply.reasoning });
     if (reply.text) parts.push({ type: 'text', text: reply.text });
     if (reply.finish !== 'aborted' && !reply.error) {
       for (const c of reply.toolCalls) {
@@ -918,6 +951,7 @@ export class AgentLoop {
       }
     }
     if (parts.length) {
+      const usage = reply.usage ? { ...ZERO_USAGE, ...reply.usage } : undefined;
       const entry = await this.writer.message(
         { role: 'assistant', parts },
         {
@@ -925,8 +959,15 @@ export class AgentLoop {
           meta: {
             model: model.ref,
             ...(sent && !reply.reasoningDropped ? { reasoning: sent } : {}),
-            usage: reply.usage ? { ...ZERO_USAGE, ...reply.usage } : undefined,
+            usage,
             durationMs: reply.durationMs,
+            ...(reply.ttftMs ? { ttftMs: reply.ttftMs } : {}),
+            ...(usage && usage.output && reply.durationMs
+              ? { tps: Math.round((usage.output / (reply.durationMs / 1000)) * 10) / 10 }
+              : {}),
+            ...(usage && usage.cacheRead
+              ? { cacheRate: Math.min(1, Math.round((usage.cacheRead / Math.max(1, usage.input)) * 100) / 100) }
+              : {}),
             stopReason: reply.finish,
             ...(this.options.startedAt ? { runStartedAt: this.options.startedAt } : {}),
           },
@@ -934,11 +975,22 @@ export class AgentLoop {
       );
       emit({ type: 'message_end', entry: assistantDisplay(entry) });
     }
+    for (const call of settled)
+      await this.#record({
+        call,
+        kind: kindOf(call.toolName, {}),
+        text:
+          reply.error?.message ??
+          (reply.finish === 'aborted' ? 'skipped: Stopped before execution.' : 'Tool input did not complete.'),
+        isError: true,
+        skipped: reply.finish === 'aborted',
+      });
     this.#replyId = id;
     return reply.finish === 'aborted' ? 'aborted' : reply;
   }
 
   #replyId = '';
+  #earlyChildren = new Map<string, ChildDisplay>();
 
   #noted = new Set<string>();
 
@@ -970,19 +1022,29 @@ export class AgentLoop {
       tool: call.toolName,
       args: call.input,
       status,
+      ...(this.#earlyChildren.has(call.toolCallId) ? { child: this.#earlyChildren.get(call.toolCallId) } : {}),
       ...(outcome ? { text: outcome.text, result: outcome.result ? storedResult(outcome.result) : undefined } : {}),
       ...(outcome?.result?.receipt?.allowedBy ? { allowedBy: outcome.result.receipt.allowedBy } : {}),
       ...(outcome?.image?.thumb ? { thumbnail: outcome.image.thumb } : {}),
+      ...(outcome?.child ? { child: outcome.child } : {}),
     };
   }
 
   async #record(outcome: CallOutcome): Promise<void> {
+    if (outcome.call.toolName === 'subagent' && !outcome.child) {
+      outcome.child = {
+        ...(this.#earlyChildren.get(outcome.call.toolCallId) ?? { messages: [], toolCalls: 0, startedAt: Date.now() }),
+        finishedAt: Date.now(),
+        phase: outcome.isError ? 'failed' : 'done',
+        ...(outcome.isError ? { error: outcome.text } : {}),
+      };
+    }
     await this.writer.toolResult(
       outcome.call.toolCallId,
       outcome.call.toolName,
       outcome.text,
       outcome.isError,
-      outcome.result ? storedResult(outcome.result) : undefined,
+      outcome.child ? { child: outcome.child } : outcome.result ? storedResult(outcome.result) : undefined,
       outcome.image,
     );
     const status: ToolRow['status'] = outcome.skipped ? 'skipped' : outcome.isError ? 'failed' : 'done';
@@ -1106,10 +1168,31 @@ export class AgentLoop {
       });
       outcome = { call, kind, text: r.text, isError: r.isError };
     } else if (this.options.tools.find(t => t.name === call.toolName)?.source === 'agent') {
-      const r = this.options.agentTool
-        ? await this.options.agentTool(call, signal)
-        : { text: `error: ${call.toolName} is not available.`, isError: true };
-      outcome = { call, kind, text: r.text, isError: r.isError };
+      // 长任务（task）首例：先发 running 行，report 把子代理流水写进行内活体 output。
+      const row = this.#row(call, 'running');
+      this.options.emit({ type: 'tool_execution_update', messageId: this.#replyId, row });
+      let child: ChildDisplay | undefined;
+      const report = (update: ChildDisplay) => {
+        child = update;
+        this.options.emit({ type: 'tool_execution_update', messageId: this.#replyId, row: { ...row, child } });
+      };
+      let r: { text: string; isError: boolean };
+      try {
+        r = this.options.agentTool
+          ? await this.options.agentTool(call, signal, report)
+          : { text: `error: ${call.toolName} is not available.`, isError: true };
+      } catch (error) {
+        r = { text: error instanceof Error ? error.message : String(error), isError: true };
+      }
+      if (r.isError)
+        child = {
+          ...(child ??
+            this.#earlyChildren.get(call.toolCallId) ?? { messages: [], startedAt: Date.now(), toolCalls: 0 }),
+          finishedAt: Date.now(),
+          phase: 'failed',
+          error: r.text,
+        };
+      outcome = { call, kind, text: r.text, isError: r.isError, child };
     } else {
       // Mutations return their diff; the model never sets `observe`.
       const sent = kind === 'mutate' && call.toolName !== 'tabs' ? { ...args, observe: 'diff' } : args;

@@ -18,7 +18,14 @@ export function createStorage<D>(
   const area = options.area ?? 'local';
   let cache: D | null = null;
   let listeners: Array<() => void> = [];
-  const read = (raw: unknown): D => (options.merge ? options.merge(raw) : raw === undefined ? fallback : (raw as D));
+  const read = (raw: unknown): D => {
+    if (options.merge) return options.merge(raw);
+    // 无存储时交出 fallback 的副本：fallback 是共享的模块级对象，原样返回会让任何
+    // 调用方对 get() 结果的原地修改永久毒化 fallback（跨测试/跨调用泄漏）。
+    if (raw === undefined)
+      return typeof fallback === 'object' && fallback !== null ? (structuredClone(fallback) as D) : fallback;
+    return raw as D;
+  };
   const emit = () => listeners.forEach(listener => listener());
   const chromeStorage = () => globalThis.chrome?.storage?.[area];
 

@@ -5,11 +5,14 @@ import { ScriptedModel, resolveProfile } from '@src/llm';
 import type { ScriptedReply } from '@src/llm';
 import { activeBranch, appendEntry, createConversation } from '@src/store/conversations';
 import { closeDb } from '@src/store/db';
+import type { EntryOf } from '@src/store/types';
 import { AgentLoop } from '../loop';
 import type { LoopOptions } from '../loop';
 import { clearsDebt, createsDebt } from '../completion';
+import { NOTE_LABEL } from '../records';
 import { toolsForRun } from '../tools';
 import { FakeHost, FakeLayer, failed, ok, receipt } from '../testing/fake-layer';
+import { toDisplay } from '../display';
 
 afterEach(async () => {
   await closeDb();
@@ -59,7 +62,7 @@ async function run(script: ScriptedReply[], layer: FakeLayer, extra: Partial<Loo
       for (const p of e.message.parts) if (p.type === 'tool-result') texts[p.toolCallId] = p.text;
   }
   const notes = (await activeBranch(c.id)).filter(e => e.type === 'message' && e.appOwned?.kind === 'notice').length;
-  return { end, texts, notes, scripted, loop };
+  return { end, texts, notes, scripted, loop, conversationId: c.id };
 }
 
 describe('what creates and clears debt', () => {
@@ -107,6 +110,51 @@ describe('what creates and clears debt', () => {
 });
 
 describe('done and verification debt', () => {
+  it.each(['preceding text', 'done only'])(
+    'persists the originating turn for a %s summary without duplicating usage',
+    async mode => {
+      const events: Parameters<LoopOptions['emit']>[0][] = [];
+      const { conversationId, end } = await run(
+        [
+          {
+            text: mode === 'preceding text' ? 'Working.' : undefined,
+            ...doneCall('success', 'd', 'Final.'),
+            usage: { input: 20, output: 10 },
+          },
+        ],
+        new FakeLayer(),
+        { emit: e => events.push(e) },
+      );
+      const branch = await activeBranch(conversationId);
+      const messages = branch.filter(
+        (e): e is EntryOf<'message'> => e.type === 'message' && e.message.role === 'assistant',
+      );
+      expect(messages).toHaveLength(2);
+      expect(messages[1].meta?.summaryOf).toBe(messages[0].id);
+      expect(messages[1].meta?.usage).toBeUndefined();
+      expect(messages[0].meta?.usage).toMatchObject({ input: 20, output: 10 });
+      expect(end.usage).toMatchObject({ input: 20, output: 10 });
+      const reopened = toDisplay(branch).filter(e => e.kind === 'assistant');
+      expect(reopened[1]).toMatchObject({ text: 'Final.', summaryOf: reopened[0].id });
+      expect(
+        events.some(
+          e => e.type === 'message_end' && e.entry.kind === 'assistant' && e.entry.summaryOf === reopened[0].id,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it('does not create a summary when done supplies none', async () => {
+    const { conversationId } = await run(
+      [{ text: 'Final text.', ...doneCall('success', 'd', ''), usage: { input: 9, output: 4 } }],
+      new FakeLayer(),
+    );
+    const messages = (await activeBranch(conversationId)).filter(
+      (e): e is EntryOf<'message'> => e.type === 'message' && e.message.role === 'assistant',
+    );
+    expect(messages).toHaveLength(1);
+    expect(messages[0].meta?.usage).toMatchObject({ input: 9, output: 4 });
+  });
   it('refuses done(success) while debt is left, and accepts it after a read', async () => {
     const layer = new FakeLayer({ click: () => noEffect, snapshot: () => ok('s', { page: page(4, 'full') }) });
     const { end, texts } = await run(
@@ -206,7 +254,7 @@ describe('guards', () => {
     const same = (id: string) => ({ toolCalls: [call('find', { name: 'Checkout' }, id)] });
     const { texts } = await run([same('a'), same('b'), same('c'), { text: 'Not found.' }], layer);
     expect(texts.b).not.toMatch(/Nanobrowser note/);
-    expect(texts.c).toMatch(/\[Nanobrowser note: you made the same call with the same outcome 3 times/);
+    expect(texts.c).toContain(`${NOTE_LABEL} you made the same call with the same outcome 3 times`);
   });
 
   it('nudges at two no-effect actions on a target, stops at three, and salvages with done', async () => {

@@ -1,17 +1,17 @@
 {
   "extName": {
-    "message": "Nanobrowser"
+    "message": "BrowserAgent"
   },
   "extDescription": {
-    "message": "在你的浏览器中工作的 AI 智能体，位于页面旁的侧边栏中"
+    "message": "在浏览器中工作的 AI 智能体，于页面旁的侧边栏中运行"
   },
   "actionTitle": {
-    "message": "打开 Nanobrowser"
+    "message": "打开 BrowserAgent"
   },
   "commandOpenPanel": {
-    "message": "打开 Nanobrowser 侧边栏"
+    "message": "在侧边栏中打开 BrowserAgent"
   },
   "menuAskAboutSelection": {
-    "message": "向 Nanobrowser 询问这段内容"
+    "message": "询问 BrowserAgent"
   }
 }

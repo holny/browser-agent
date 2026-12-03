@@ -1,20 +1,35 @@
 // The side panel. A view: it draws the worker's events and sends commands; it holds no state a run depends on, and it
 // never reads the conversation stores.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
-import { capabilityOf, DEFAULT_SETTINGS, keysStorage, providersStorage, settingsStorage } from '@src/store/settings';
-import type { ProviderConfig } from '@src/store/settings';
+import {
+  agentKeysStorage,
+  resolveAgentPassword,
+  agentsStorage,
+  BUILTIN_AGENT_ID,
+  capabilityOf,
+  DEFAULT_SETTINGS,
+  effectiveAgentDirectory,
+  modelProviderName,
+  selectableModels,
+  keysStorage,
+  providersStorage,
+  settingsStorage,
+} from '@src/store/settings';
+import { builtinAgentEnabled, type ProviderConfig } from '@src/store/settings';
+import { contextUsedOf } from './stats';
 import type { LivePair, ModelRef, PermissionMode } from '@src/store/types';
 import { makePair } from '@src/llm/profiles';
 import type { ReasoningEffort } from '@src/llm/catalogue';
+import { listAgents, listModels } from '@src/opencode-v2';
+import { listAgents as listAgentsV1, listProviders } from '@src/opencode-v1';
 import { useStorage } from '@src/ui/hooks';
+import { useAgentHealth } from '@src/ui/agent-health';
 import { setLanguage, t, useLanguage } from '@src/ui/i18n';
 import { applyTheme } from '@src/ui/theme';
 import { PanelClient, panelTabId } from './client';
 import { Composer, pickModel, sameModel } from './Composer';
 import type { LauncherItem, ModelChoice, PendingFile } from './Composer';
 import { attachmentKind, MAX_FILE, MAX_FILES } from '@src/store/attachments';
-import { voiceLanguage, voiceSetup } from '@src/ui/voice';
-import { transcribeAudio } from '@src/llm/transcribe';
 import { newId, putBlob } from '@src/store/conversations';
 import { INITIAL, isActive, reduce } from './state';
 import { Transcript } from './Transcript';
@@ -22,28 +37,21 @@ import { HistoryDrawer } from './History';
 import { Cards, containsCardNumber } from './Cards';
 import { NoticeCard } from './NoticeCard';
 import { WhatsNewCard, useWhatsNew } from './WhatsNewCard';
-import { RatingCard, ratingMovedOn, useRatingCard } from './RatingCard';
 import { TabBar } from './TabBar';
 import { QueueList, RunBar } from './RunControls';
 import type { MessageKey } from '@src/ui/i18n';
-import type { PanelCommand } from '@src/ui/protocol';
+import type { DisplayEntry, PanelCommand } from '@src/ui/protocol';
 import en from '@src/ui/locales/en.json';
 import { installTestHook } from './test-hook';
 import type { SavedShortcut } from '@src/store/shortcuts';
 import { useShortcuts } from '@src/ui/shortcuts';
 import { AutoNotice } from '@src/ui/auto-notice';
 import { HistoryIcon, LogoMark, NewChatIcon, SettingsIcon } from '@src/ui/icons';
-import { websiteUrl } from '@src/ui/links';
 
 const NO_PROVIDERS: ProviderConfig[] = [];
-const NO_KEYS: Record<string, string> = {};
 
 /** The starters a new conversation offers when no shortcut is pinned: a short label and the text it sends. */
-const STARTERS = [
-  { label: 'panel.starter.star', text: 'panel.starter.starText' },
-  { label: 'panel.starter.summarize', text: 'panel.starter.summarizeText' },
-  { label: 'panel.starter.news', text: 'panel.starter.newsText' },
-] as const;
+const STARTERS = [{ label: 'panel.starter.summarize', text: 'panel.starter.summarizeText' }] as const;
 
 /**
  * Brings a conversation's own tab to the front with its panel open. `sidePanel.open` needs the user's gesture, so it is
@@ -66,21 +74,20 @@ function downloadText(filename: string, text: string): void {
 }
 
 export function App() {
-  useLanguage();
+  const language = useLanguage();
   const settings = useStorage(settingsStorage, DEFAULT_SETTINGS);
   const providers = useStorage(providersStorage, NO_PROVIDERS);
+  const providerKeys = useStorage(keysStorage, {});
+  const providerKeysRead = useSyncExternalStore(keysStorage.subscribe, () => keysStorage.getSnapshot() !== null);
+  const agents = useStorage(agentsStorage, []);
   // The no-model card waits for the providers to be read, so it does not flash while the panel opens.
   const providersRead = useSyncExternalStore(providersStorage.subscribe, () => providersStorage.getSnapshot() !== null);
-  const apiKeys = useStorage(keysStorage, NO_KEYS);
+  const agentsRead = useSyncExternalStore(agentsStorage.subscribe, () => agentsStorage.getSnapshot() !== null);
+  // The built-in agent's product surface (providers, model menus, voice) is opt-in; the external engine is the default.
+  const builtin = builtinAgentEnabled(settings);
+  const agentKeys = useStorage(agentKeysStorage, {});
   const whatsNew = useWhatsNew();
-  // Voice input: the panel sends the recording to the chosen voice model's provider, with its key.
-  const voice = voiceSetup(settings, providers, apiKeys);
-  const transcribe = voice
-    ? (audio: Uint8Array) => {
-        client?.send({ type: 'voice-used' });
-        return transcribeAudio(voice, audio, { language: voiceLanguage(settings.dictationLanguage) });
-      }
-    : null;
+  const [draftAgentId, setDraftAgentId] = useState<string | null>(null);
   const [client, setClient] = useState<PanelClient | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [state, dispatch] = useReducer(reduce, INITIAL);
@@ -166,6 +173,10 @@ export function App() {
 
   useEffect(() => void setLanguage(settings.uiLanguage), [settings.uiLanguage]);
   useEffect(() => applyTheme(settings.theme), [settings.theme]);
+  // 标签页标题跟随语言与品牌；HTML 里的 __MSG 占位符 Chrome 不会解析，标题由这里运行时给出。
+  useEffect(() => {
+    document.title = t('panel.tabTitle');
+  }, [language]);
 
   useEffect(() => {
     let created: PanelClient | null = null;
@@ -185,18 +196,177 @@ export function App() {
     return () => created?.close();
   }, []);
 
-  const models: ModelChoice[] = useMemo(
+  const builtinModels: ModelChoice[] = useMemo(
     () =>
-      providers.flatMap(p =>
-        p.models
-          .filter(m => !m.noToolCalling)
-          .map(m => {
-            const ref = { providerId: p.id, model: m.name };
-            return { ref, label: `${m.name} · ${p.name}`, name: m.name, capability: capabilityOf(providers, ref) };
-          }),
-      ),
-    [providers],
+      (providerKeysRead
+        ? selectableModels(providers, providerKeys, state.live?.model ?? draftPair?.model ?? settings.defaultModel)
+        : []
+      ).map(({ provider: p, model: m }) => {
+        const ref = { providerId: p.id, model: m.name };
+        return {
+          ref,
+          label: `${m.name} · ${modelProviderName(p, m)}`,
+          name: m.name,
+          capability: capabilityOf(providers, ref),
+        };
+      }),
+    [providers, providerKeys, providerKeysRead, state.live?.model, draftPair?.model, settings.defaultModel],
   );
+
+  // The conversation's agent: the live choice, the draft of a new chat, or the settings' default.
+  // 默认规则（用户裁定）：配置了外部智能体 → 默认用它（优先设置里指到的，否则第一个）；没配外部智能体 → 内置。
+  const externalAgents = agents.filter(a => a.kind === 'opencode-v2' || a.kind === 'opencode-v1');
+  const directory = effectiveAgentDirectory(settings, agents);
+  // Agent 类型清单（外置会话的「Agent 类型」下拉）：跟随当前外置智能体拉取。
+  const [sessionAgentKinds, setSessionAgentKinds] = useState<string[]>([]);
+  const { health: agentHealth, refresh: refreshAgentHealth } = useAgentHealth(
+    externalAgents.map(a => ({
+      id: a.id,
+      url: a.url,
+      kind: a.kind,
+      username: a.username,
+      directory,
+    })),
+  );
+  const configuredDefault =
+    settings.defaultAgentId &&
+    ((builtin && settings.defaultAgentId === BUILTIN_AGENT_ID) || agents.some(a => a.id === settings.defaultAgentId))
+      ? settings.defaultAgentId
+      : builtin
+        ? (externalAgents[0]?.id ?? BUILTIN_AGENT_ID)
+        : (externalAgents[0]?.id ?? '');
+  // 当前智能体：运行中的 live（即时）→ 会话记录（持久选择，重启后仍在）→ 新对话的草稿选择 → 设置里的默认。
+  const agentId = state.live?.agentId ?? state.conversation?.agentId ?? draftAgentId ?? configuredDefault;
+  const agent = agents.find(a => a.id === agentId) ?? null;
+  /** 选智能体：对话里即时切换；新对话记住为默认。 */
+  const chooseAgent = (next: string) => {
+    if (state.conversationId) {
+      client?.send({ type: 'set-agent', conversationId: state.conversationId, agentId: next });
+      return;
+    }
+    setDraftAgentId(next);
+    void settingsStorage.set(s => ({ ...s, defaultAgentId: next }));
+  };
+  // 外置智能体（V1/V2）都由引擎托管：无本地模型菜单、无推理档位，服务地址与目录来自智能体配置。
+  const externalManaged = !!agent;
+
+  const [serviceModels, setServiceModels] = useState<ModelChoice[]>([]);
+  useEffect(() => {
+    // 外置会话的 agent 类型清单：V2 走 /api/agent，V1 走 /agent；原生 build/plan 之外的自定义 agent 也会出现。
+    if (!agent || !agent.url) {
+      setSessionAgentKinds([]);
+      return;
+    }
+    let alive = true;
+    const pick = (list: Array<{ name: string }>) => {
+      if (!alive) return;
+      const names = Array.from(new Set(list.map(a => a.name))).filter(Boolean);
+      setSessionAgentKinds(names.length ? (names.includes('build') ? names : ['build', ...names]) : ['build']);
+    };
+    if (agent.kind === 'opencode-v1') {
+      listAgentsV1({
+        baseUrl: agent.url,
+        directory,
+        username: agent.username,
+        password: resolveAgentPassword(agentKeys, agent),
+      })
+        .then(pick)
+        .catch(() => alive && setSessionAgentKinds(['build', 'plan']));
+    } else {
+      const password = resolveAgentPassword(agentKeys, agent) ?? '';
+      listAgents({ baseUrl: agent.url, directory, ...(password ? { password } : {}) })
+        .then(pick)
+        .catch(() => alive && setSessionAgentKinds(['build']));
+    }
+    return () => {
+      alive = false;
+    };
+  }, [agent, agentKeys, directory]);
+  useEffect(() => {
+    // V2 用 /api/model；V1 用 provider 枚举（带凭据的 provider 才列出，避免选到必败的模型）。
+    if (!agent || !agent.url) {
+      setServiceModels([]);
+      return;
+    }
+    if (agent.kind === 'opencode-v1') {
+      let alive = true;
+      if (!directory) {
+        setServiceModels([]);
+      } else {
+        listProviders({
+          baseUrl: agent.url,
+          directory,
+          username: agent.username,
+          password: resolveAgentPassword(agentKeys, agent),
+        })
+          .then(list => {
+            if (!alive) return;
+            // 去重键是 provider:model（模型身份）：不同 provider 的同名模型各自保留（显示名去重会吞掉整家 provider）。
+            const seen = new Set<string>();
+            const choices = list
+              .flatMap(p =>
+                p.models.map(m => ({
+                  providerID: p.id,
+                  providerName: p.name,
+                  modelID: m.id,
+                  name: m.name,
+                  ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+                })),
+              )
+              .filter(m => {
+                const key = `${m.providerID}:${m.modelID}`.toLowerCase();
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+              })
+              .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+              .map(m => ({
+                ref: { providerId: m.providerID, model: m.modelID },
+                label: `${m.name} · ${m.providerName}`,
+                name: m.name,
+                ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+              }));
+            setServiceModels(choices);
+          })
+          .catch(() => alive && setServiceModels([]));
+      }
+      return () => {
+        alive = false;
+      };
+    }
+    let alive = true;
+    const password = resolveAgentPassword(agentKeys, agent) ?? '';
+    listModels({ baseUrl: agent.url, directory, ...(password ? { password } : {}) })
+      .then(list => {
+        if (!alive) return;
+        // 服务端可能为同一模型返回多个条目（大小写变体）：去重键是 provider:model（模型身份），
+        // 不同 provider 的同名模型各自保留（按显示名去重会吞掉整家 provider）。
+        const seen = new Set<string>();
+        setServiceModels(
+          list
+            .filter(m => {
+              const key = `${m.providerID}:${m.modelID}`.toLowerCase();
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            })
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+            .map(m => ({
+              ref: { providerId: m.providerID, model: m.modelID },
+              label: `${m.name} · ${m.providerID}`,
+              name: m.name,
+              ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
+              capability: capabilityOf(providers, { providerId: m.providerID, model: m.modelID }),
+            })),
+        );
+      })
+      .catch(() => alive && setServiceModels([]));
+    return () => {
+      alive = false;
+    };
+  }, [agent, agentKeys, providers, directory]);
+
+  const models: ModelChoice[] = !agent ? builtinModels : serviceModels;
 
   const conversation = state.conversation;
   const mode: PermissionMode = conversation?.mode ?? draftMode ?? settings.defaultMode;
@@ -224,13 +394,26 @@ export function App() {
     void settingsStorage.set(s => ({ ...s, defaultModel: next.model, reasoning: next.reasoning }));
   };
   const active = isActive(state.status);
-  const ratingCard = useRatingCard(state.conversationId, state.startedAt, active, !!whatsNew);
-  /** Sends a command the user gave that starts a run; with the rating card showing, it is their Maybe later. */
   const startRun = (command: PanelCommand) => {
-    if (ratingCard) ratingMovedOn();
     client?.send(command);
   };
   const history = state.entries.filter(e => e.kind === 'user').map(e => (e as { text: string }).text);
+  // 会话级上下文占用：当前智能体最后一条回复的全部 tokens；窗口三级来源：live → 面板选择的模型 →
+  // 服务端实际路由的模型（auto 托管时面板选不到具体模型，用最后回复 meta 里的路由结果兜底查窗口）。
+  const used = contextUsedOf(state.entries, agentId);
+  const routed = [...state.entries]
+    .reverse()
+    .find(
+      (e): e is Extract<DisplayEntry, { kind: 'assistant' }> =>
+        e.kind === 'assistant' && (e.agentId ?? 'builtin') === (agentId ?? 'builtin') && !!e.model,
+    )?.model;
+  const windowOf = (ref?: ModelRef | null) =>
+    ref ? serviceModels.find(m => sameModel(m.ref, ref))?.contextWindow : undefined;
+  const modelWindow = state.live?.contextWindow ?? (model && !agent ? undefined : windowOf(model)) ?? windowOf(routed);
+  const context =
+    used !== undefined || modelWindow !== undefined
+      ? { used, ...(modelWindow !== undefined ? { window: modelWindow } : {}) }
+      : undefined;
 
   /**
    * The mode for this conversation, or the next one; the latest choice is the default for new conversations too. The
@@ -362,16 +545,9 @@ export function App() {
       {/* The header has no field of its own, so it is part of the panel; a line under it only above a conversation. */}
       <header
         className={`flex items-center gap-1 border-b px-2 py-1.5 ${empty && state.loaded ? 'border-transparent' : 'border-nb-border/60'}`}>
-        {/* The mark opens the website in a new tab. */}
-        <a
-          href={websiteUrl('/', 'side-panel')}
-          target="_blank"
-          rel="noreferrer"
-          title={t('panel.website')}
-          aria-label={t('panel.website')}
-          className="ml-1 flex shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-nb-accent">
+        <span className="ml-1 flex shrink-0">
           <LogoMark size={20} />
-        </a>
+        </span>
         {/* The title is for screen readers only; the header shows the mark and three buttons. */}
         <h1 className="sr-only">{conversation?.title || t('panel.newChat')}</h1>
         <span className="flex-1" />
@@ -507,23 +683,42 @@ export function App() {
       />
       <Composer
         active={active}
+        context={context}
         mode={mode}
         model={model}
         models={models}
-        noModel={providersRead && !models.length}
+        agents={[
+          ...(builtin ? [{ id: BUILTIN_AGENT_ID, name: t('composer.agentBuiltin') }] : []),
+          ...agents.map(a => ({ id: a.id, name: a.name })),
+        ]}
+        agentId={agentId}
+        agentHealth={agentHealth}
+        refreshAgentHealth={refreshAgentHealth}
+        sessionAgentKind={agent && state.conversation ? conversation?.externalAgentKind : undefined}
+        sessionAgentKinds={agent ? sessionAgentKinds : []}
+        onSessionAgentKind={kind => {
+          if (state.conversationId)
+            client?.send({ type: 'set-session-agent-kind', conversationId: state.conversationId, kind });
+        }}
+        onAgent={chooseAgent}
+        engineManaged={externalManaged}
+        noModel={builtin ? providersRead && !models.length && !agent : agentsRead && !externalAgents.length}
         history={history}
         notice={
           <>
-            {/* The What's new card comes first; the notices below still show under it. The rating card waits for it (useRatingCard). */}
             {whatsNew ? <WhatsNewCard release={whatsNew} /> : null}
-            {ratingCard ? <RatingCard /> : null}
+            {!builtin && agentsRead && !externalAgents.length ? (
+              <NoticeCard alert title={t('composer.needAgentTitle')}>
+                {t('composer.needAgentText')}
+              </NoticeCard>
+            ) : null}
             {attachError ? (
               <p className="text-xs text-amber-700 dark:text-amber-300" role="alert">
                 {attachError}
               </p>
             ) : autoNotice ? (
               <AutoNotice onDone={() => setAutoNotice(false)} />
-            ) : providersRead && !models.length ? (
+            ) : providersRead && !models.length && !agent ? (
               <NoticeCard
                 title={t('composer.needModelTitle')}
                 action={{
@@ -572,8 +767,6 @@ export function App() {
         files={files}
         quotes={quotes}
         onRemoveQuote={index => setQuotes(current => current.filter((_, i) => i !== index))}
-        transcribe={transcribe}
-        onOpenSettings={section => void chrome.tabs.create({ url: chrome.runtime.getURL(`/options.html#${section}`) })}
         onAttach={list => void attach(list)}
         onScreenshot={() =>
           client?.send({ type: 'screenshot-tab', tabId: client.tabId, conversationId: state.conversationId })
@@ -590,9 +783,9 @@ export function App() {
         }}
         onStop={() => state.conversationId && client?.send({ type: 'stop', conversationId: state.conversationId })}
         onMode={changeMode}
-        reasoning={reasoning}
+        reasoning={!externalManaged ? reasoning : undefined}
         onModel={next => choose({ model: next, reasoning })}
-        onReasoning={next => model && choose({ model, reasoning: next })}
+        onReasoning={!externalManaged ? next => model && choose({ model, reasoning: next }) : undefined}
       />
     </div>
   );

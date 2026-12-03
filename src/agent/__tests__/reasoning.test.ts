@@ -88,7 +88,7 @@ const refused = new APICallError({
 
 async function replies(conversationId: string) {
   return (await activeBranch(conversationId)).filter(
-    (e): e is EntryOf<'message'> => e.type === 'message' && e.message.role === 'assistant' && !!e.meta,
+    (e): e is EntryOf<'message'> => e.type === 'message' && e.message.role === 'assistant',
   );
 }
 
@@ -101,7 +101,7 @@ describe('the effort on each turn', () => {
     const { c, loop, scripted } = await setup([{ toolCalls: [call('read', {}, 'r')] }, done], { support: 'optional' });
     await loop.run();
     expect(scripted.calls.map(x => x.reasoning)).toEqual(['low', 'low']);
-    expect((await replies(c.id)).map(e => e.meta?.reasoning)).toEqual(['low', 'low']);
+    expect((await replies(c.id)).map(e => e.meta?.reasoning).filter(Boolean)).toEqual(['low', 'low']);
   });
 
   it('sends nothing for an unknown model at None, and records nothing', async () => {
@@ -172,7 +172,7 @@ describe('a server that refuses the option', () => {
     expect(model.profile.reasoning).toBe('always');
     expect(model.learn).toHaveBeenCalledWith({ acceptsNone: false });
     expect(await notices(c.id)).toHaveLength(0);
-    expect((await replies(c.id)).map(e => e.meta?.reasoning)).toEqual(['low', 'low']);
+    expect((await replies(c.id)).map(e => e.meta?.reasoning).filter(Boolean)).toEqual(['low', 'low']);
   });
 });
 

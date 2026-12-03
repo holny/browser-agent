@@ -24,7 +24,7 @@ import { defineCheck } from './registry';
 import { sleep } from './helpers';
 
 const FAKE = 'http://localhost:8787/__posthog';
-const KEYS = [...ANALYTICS_KEYS, 'nb.settings', UPGRADE_KEY];
+const KEYS = [...ANALYTICS_KEYS, 'agent.settings', UPGRADE_KEY];
 
 const received = async () => (await (await fetch(`${FAKE}/events`)).json()) as Array<SentEvent & { api_key: string }>;
 const reset = (fail = 0) => fetch(`${FAKE}/reset`, { method: 'POST', body: JSON.stringify({ fail }) });
@@ -100,14 +100,14 @@ defineCheck({
 
       // Delete everything keeps the switches, and the install week becomes unknown.
       await setSwitches(false, true);
-      await deleteKeepingChoices(() => chrome.storage.local.remove('nb.settings'));
+      await deleteKeepingChoices(() => chrome.storage.local.remove('agent.settings'));
       const kept = (await settingsStorage.get()) as Settings;
       const afterDelete = await state();
       const keptSwitches = kept.analyticsPing === false && kept.analyticsStats === true;
       const unknownWeek = afterDelete?.installWeek === 'unknown' && !afterDelete.newInstall;
 
       // An update from v0.2 with its switch off: both off, nothing sent.
-      await chrome.storage.local.remove([...ANALYTICS_KEYS, 'nb.settings']);
+      await chrome.storage.local.remove([...ANALYTICS_KEYS, 'agent.settings']);
       await chrome.storage.local.set({
         [UPGRADE_KEY]: { at: '', favorites: 0, blockedSites: 0, skippedSites: 0, allowList: 0, analytics: false },
       });
@@ -154,7 +154,7 @@ defineCheck({
       };
     } finally {
       await chrome.storage.local.remove(KEYS);
-      await chrome.storage.local.set({ ...before, 'nb.settings': before['nb.settings'] ?? DEFAULT_SETTINGS });
+      await chrome.storage.local.set({ ...before, 'agent.settings': before['agent.settings'] ?? DEFAULT_SETTINGS });
       restartAnalytics();
       await reset();
     }

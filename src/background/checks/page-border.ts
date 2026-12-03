@@ -66,11 +66,11 @@ defineCheck({
     await seedFixtureModel();
     // A vision model, so the model's own screenshot is sent to it.
     await chrome.storage.local.set({
-      'nb.providers': [
+      'agent.providers': [
         { ...FIXTURE_PROVIDER, models: [{ name: 'fixture-model', overrides: { contextWindow: 32768, vision: true } }] },
       ],
     });
-    const settings = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
+    const settings = (await chrome.storage.local.get('agent.settings'))['agent.settings'] ?? {};
     const page = await chrome.tabs.create({ url: `${FIXTURE_ORIGIN}/c-text.html`, active: false });
     const other = await chrome.tabs.create({ url: `${FIXTURE_ORIGIN}/c-text.html`, active: false });
     await waitForLoad(page.id!);
@@ -121,9 +121,9 @@ defineCheck({
         true,
       );
       // 3. The Settings switch takes it away and brings it back while the run works.
-      await chrome.storage.local.set({ 'nb.settings': { ...settings, pageBorder: false } });
+      await chrome.storage.local.set({ 'agent.settings': { ...settings, pageBorder: false } });
       report.switchOff = await until(() => hasBorder(id), false);
-      await chrome.storage.local.set({ 'nb.settings': { ...settings, pageBorder: true } });
+      await chrome.storage.local.set({ 'agent.settings': { ...settings, pageBorder: true } });
       report.switchOn = await until(() => hasBorder(id), true);
       // Back and Forward while the run works: each page, restored or loaded, has the border.
       report.onBackWhileWorking = await go(id, 'back', 'c-text', true);
@@ -143,7 +143,7 @@ defineCheck({
       if (failed.length) throw new Error(`failed: ${JSON.stringify(report)}`);
       return report;
     } finally {
-      await chrome.storage.local.set({ 'nb.settings': { ...settings, pageBorder: true } });
+      await chrome.storage.local.set({ 'agent.settings': { ...settings, pageBorder: true } });
       for (const tab of [view, page, other]) await chrome.tabs.remove(tab.id!).catch(() => undefined);
     }
   },

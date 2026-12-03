@@ -12,6 +12,7 @@ import {
   toSkillMd,
 } from '../index';
 import type { Shortcut } from '../index';
+import { SHORTCUT_META_KEY } from '../identifiers';
 
 afterEach(async () => {
   await closeDb();
@@ -37,7 +38,7 @@ describe('SKILL.md', () => {
         'disable-model-invocation: true',
         'user-invocable: true',
         'metadata:',
-        '  nanobrowser:',
+        `  ${SHORTCUT_META_KEY}:`,
         '    start-url: https://www.concursolutions.com/',
         '    mode: ask',
         '    provider: p1',
@@ -55,6 +56,11 @@ describe('SKILL.md', () => {
     expect(parseSkillMd(toSkillMd(full))).toEqual(full);
     const bare: Shortcut = { name: 'summary', description: '', text: 'Summarise this page.' };
     expect(parseSkillMd(toSkillMd(bare))).toEqual(bare);
+  });
+
+  it('keeps reading the upstream Nanobrowser metadata key after the rename', () => {
+    const md = toSkillMd(full).replace(`  ${SHORTCUT_META_KEY}:`, '  nanobrowser:');
+    expect(parseSkillMd(md)).toEqual(full);
   });
 
   it('quotes values YAML would read differently', () => {
@@ -76,7 +82,7 @@ describe('SKILL.md', () => {
       "description: 'It''s for Concur'",
       'disable-model-invocation: true      # the user starts it',
       'metadata:',
-      '  nanobrowser:',
+      `  ${SHORTCUT_META_KEY}:`,
       '    start-url: https://www.concursolutions.com/',
       '    mode: auto',
       '---',

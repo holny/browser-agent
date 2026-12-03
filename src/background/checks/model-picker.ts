@@ -3,19 +3,132 @@
 // the button names the effort of a model that reasons, the line under the row shows during a run, and the select on
 // Providers writes the setting. Captures the open menu.
 import { FIXTURE_ORIGIN } from '../fixtures-config';
+import { keysStorage, liveKey, providersStorage, type AgentConfig } from '../../store/settings';
+import { loadExternalProviders } from '../../store/external-providers';
 import { defineCheck } from './registry';
-import { sleep, waitForLoad } from './helpers';
-import { FIXTURE_PROVIDER, panel, scriptReplies, seedFixtureModel, waitForText } from './panel-chat';
+import { STORAGE_PREFIX } from '@src/store/identifiers';
+import { assert, sleep, waitForLoad } from './helpers';
+import {
+  FIXTURE_PROVIDER,
+  openPanelTab,
+  panel,
+  reopenPanel,
+  scriptReplies,
+  seedFixtureModel,
+  waitForText,
+} from './panel-chat';
 
 const LLM = 'http://localhost:8787/__llm';
 const options = (op: string, extra: Record<string, unknown> = {}) =>
   chrome.runtime.sendMessage({ nbTest: 'options', op, ...extra }) as Promise<{ ok: boolean }>;
 const settings = async () =>
-  (await chrome.storage.local.get('nb.settings'))['nb.settings'] as {
+  (await chrome.storage.local.get(`${STORAGE_PREFIX}.settings`))[`${STORAGE_PREFIX}.settings`] as {
     reasoning: string;
     defaultModel: { model: string };
   };
 const value = (model: string) => `fixture:${model}`;
+
+async function importedLabels(): Promise<boolean> {
+  const storageKeys = ['providers', 'keys', 'agents', 'settings'].map(key => `${STORAGE_PREFIX}.${key}`);
+  const before = await chrome.storage.local.get(storageKeys);
+  let tabId: number | undefined;
+  try {
+    await providersStorage.set([]);
+    for (const version of ['v1', 'v2'] as const) {
+      const agent: AgentConfig = {
+        id: `import-${version}`,
+        name: `Import ${version}`,
+        kind: version === 'v1' ? 'opencode-v1' : 'opencode-v2',
+        url: `${FIXTURE_ORIGIN}/__import/${version}`,
+      };
+      const loaded = await loadExternalProviders(agent);
+      assert(loaded.providers === 1, `Cannot import ${version} fixture`);
+    }
+    const imported = await providersStorage.get();
+    assert(imported.length === 2, 'Import did not preserve separate credentials');
+    const alias = { ...imported[0], id: 'ext-ffffffff', models: [...imported[0].models, ...imported[0].models] };
+    const distinct = {
+      ...imported[1],
+      models: imported[0].models.map(m => ({ ...m, externalProviderName: 'source-v2' })),
+    };
+    await keysStorage.set(keys => ({ ...keys, [alias.id]: keys[imported[0].id] }));
+    await providersStorage.set([imported[0], alias, distinct]);
+    const ref = { providerId: imported[0].id, model: imported[0].models[0].name };
+    await chrome.storage.local.set({
+      [`${STORAGE_PREFIX}.agents`]: [],
+      [`${STORAGE_PREFIX}.settings`]: {
+        ...(before[`${STORAGE_PREFIX}.settings`] as object),
+        defaultAgentId: 'builtin',
+        defaultModel: ref,
+      },
+    });
+    tabId = (await openPanelTab()).id!;
+    const check = async () => {
+      await panel(tabId!, 'select', { label: 'Model', value: 'open' });
+      await sleep(150);
+      const read = await panel(tabId!, 'read');
+      for (const version of ['v1', 'v2']) {
+        const label = `import-model-v1 · ${version === 'v1' ? 'fixture-provider' : 'source-v2'}`;
+        assert(read.body.split(label).length - 1 === 1, `Duplicate or missing ${version} model label`);
+      }
+      assert(
+        !read.body.includes('localhost:8787') && !read.body.includes('fixture-import-'),
+        'Connection data in model menu',
+      );
+      await panel(tabId!, 'key', { key: 'Escape' });
+    };
+    await check();
+    const picked = { providerId: distinct.id, model: 'import-model-v1' };
+    await panel(tabId, 'select', { label: 'Model', value: `${picked.providerId}:${picked.model}` });
+    await sleep(200);
+    const selected = (
+      (await chrome.storage.local.get(`${STORAGE_PREFIX}.settings`))[`${STORAGE_PREFIX}.settings`] as {
+        defaultModel: { providerId: string; model: string };
+      }
+    ).defaultModel;
+    assert(
+      selected.providerId === picked.providerId && selected.model === picked.model,
+      'Wrong credential target selected',
+    );
+    await fetch(`${LLM}/reset`, { method: 'POST' });
+    await scriptReplies([{ text: 'Deduplicated target reached.' }]);
+    await panel(tabId, 'type-send', { text: 'Check selected model.' });
+    await waitForText(tabId, 'Deduplicated target reached.');
+    const requests = (await (await fetch(`${LLM}/requests`)).json()) as Array<{ model?: string }>;
+    assert(
+      requests.some(request => request.model === picked.model),
+      'Selected wire model was not called',
+    );
+    await panel(tabId, 'select', { label: 'Model', value: `${ref.providerId}:${ref.model}` });
+    await scriptReplies([{ text: 'V1 proxy target reached.' }]);
+    await panel(tabId, 'type-send', { text: 'Check imported V1 proxy.' });
+    await waitForText(tabId, 'V1 proxy target reached.');
+    const legacy = [imported[0], alias, distinct].map(p => {
+      const stored = { ...p };
+      delete stored.externalName;
+      return {
+        ...stored,
+        name: `${p.name} · localhost:8787`,
+        models: p.models.map(({ externalProviderName: _name, ...m }) => m),
+      };
+    });
+    await providersStorage.set(legacy);
+    await sleep(300);
+    await check();
+    await reopenPanel(tabId);
+    await check();
+    assert(
+      JSON.stringify(await providersStorage.get()) === JSON.stringify(legacy),
+      'Display changed persisted providers',
+    );
+    return true;
+  } finally {
+    if (tabId !== undefined) await chrome.tabs.remove(tabId).catch(() => undefined);
+    await chrome.storage.local.set(before);
+    const missing = storageKeys.filter(key => !(key in before));
+    if (missing.length) await chrome.storage.local.remove(missing);
+  }
+}
 
 defineCheck({
   name: 'model-picker',
@@ -24,9 +137,9 @@ defineCheck({
     'The effort row per capability, a pill and a model writing the pair and the settings, the button, the line during a run, and the effort on Settings → Providers.',
   async run() {
     await seedFixtureModel();
-    const stored = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
+    const stored = (await chrome.storage.local.get(`${STORAGE_PREFIX}.settings`))[`${STORAGE_PREFIX}.settings`] ?? {};
     await chrome.storage.local.set({
-      'nb.providers': [
+      [`${STORAGE_PREFIX}.providers`]: [
         {
           ...FIXTURE_PROVIDER,
           models: [
@@ -36,7 +149,7 @@ defineCheck({
           ],
         },
       ],
-      'nb.settings': { ...stored, reasoning: 'low' },
+      [`${STORAGE_PREFIX}.settings`]: { ...stored, reasoning: 'low' },
     });
     const page = await chrome.tabs.create({ url: `${FIXTURE_ORIGIN}/c-text.html`, active: false });
     await waitForLoad(page.id!);
@@ -91,9 +204,29 @@ defineCheck({
       await sleep(400);
       await pick('open');
       await sleep(150);
-      const box = ((await panel(id, 'read')) as unknown as { menu: { left: number; right: number; width: number } })
-        .menu;
+      const box = (
+        (await panel(id, 'read')) as unknown as {
+          menu: {
+            left: number;
+            right: number;
+            width: number;
+            bottom: number;
+            triggerTop: number;
+            triggerLeft: number;
+            triggerRight: number;
+          };
+        }
+      ).menu;
       report.narrowFits = !!box && box.left >= 0 && box.right <= box.width;
+      report.aboveTrigger =
+        !!box && box.bottom <= box.triggerTop && box.left < box.triggerRight && box.right > box.triggerLeft;
+      await panel(id, 'key', { key: 'Escape' });
+      await panel(id, 'select', { label: 'Mode', value: 'open' });
+      await sleep(100);
+      const modeBox = ((await panel(id, 'read')) as unknown as { menu: { left: number; right: number; width: number } })
+        .menu;
+      report.modeNarrowFits = !!modeBox && modeBox.left >= 0 && modeBox.right <= modeBox.width;
+      report.modeSelection = (await panel(id, 'select', { label: 'Mode', value: 'ask' })).ok;
       await chrome.tabs.setZoom(view.id!, 1);
       await sleep(300);
       await pick(value('fixture-model'));
@@ -111,9 +244,9 @@ defineCheck({
       await sleep(500);
       await pick('medium');
       await sleep(400);
-      const scope = (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+      const scope = (await chrome.storage.session.get(`${STORAGE_PREFIX}.scope`))[`${STORAGE_PREFIX}.scope`] as
         { tabs: Record<string, { conversationId: string }> } | undefined;
-      const key = `nb.live.${scope?.tabs[id]?.conversationId}`;
+      const key = liveKey(scope?.tabs[id]?.conversationId ?? '');
       const live = (await chrome.storage.session.get(key))[key] as { reasoning: string } | undefined;
       report.pillWritesPair = live?.reasoning === 'medium' && (await settings()).reasoning === 'medium';
       // Escape stops a run when the focus is outside a menu, even with the + menu left open.
@@ -169,7 +302,9 @@ defineCheck({
       await chrome.tabs.remove(providersTab.id!).catch(() => undefined);
     }
 
+    report.importedLabels = await importedLabels();
     const expected: Record<string, unknown> = {
+      importedLabels: true,
       button: 'Model: fixture-model · Low',
       optionalPills: 'none low* medium high',
       pillWritesSettings: true,
@@ -187,6 +322,9 @@ defineCheck({
       lowOnAlwaysStored: true,
       escapeStops: true,
       narrowFits: true,
+      aboveTrigger: true,
+      modeNarrowFits: true,
+      modeSelection: true,
     };
     const wrong = Object.entries(expected).filter(([k, v]) => report[k] !== v);
     if (wrong.length) throw new Error(`model-picker: ${JSON.stringify(report)}`);

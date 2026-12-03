@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /*
- * The brand (the Nanobrowser brandbook). Primary #0073DC and sky #19C2FF on a pale sky canvas in light; a deep navy
+ * The brand (the brandbook). Primary #0073DC and sky #19C2FF on a pale sky canvas in light; a deep navy
  * canvas in dark. Text colours meet WCAG AA on the canvas, the surfaces and the cards. Fonts are the system's: sans for
  * the interface, and the system's serif for answers, as in Claude in Chrome's side panel.
  */

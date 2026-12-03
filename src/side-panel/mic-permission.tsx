@@ -10,8 +10,12 @@ import { applyTheme, watchSystemTheme } from '@src/ui/theme';
 import { LogoMark, MicIcon } from '@src/ui/icons';
 
 function MicPermission() {
-  useLanguage();
+  const language = useLanguage();
   const [status, setStatus] = useState<'idle' | 'asking' | 'granted' | 'denied' | 'missing'>('idle');
+  // 标签页标题跟随语言与品牌；HTML 里的 __MSG 占位符 Chrome 不会解析，标题由这里运行时给出。
+  useEffect(() => {
+    document.title = t('permission.tabTitle');
+  }, [language]);
   useEffect(() => {
     void settingsStorage.get().then(s => {
       void setLanguage((s ?? DEFAULT_SETTINGS).uiLanguage);

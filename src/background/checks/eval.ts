@@ -10,6 +10,7 @@ import type { LoopEnd } from '@src/agent/loop';
 import { agentSystemPrompt } from '@src/agent/prompt';
 import { toolsForRun } from '@src/agent/tools';
 import { FakeHost } from '@src/agent/testing/fake-layer';
+import { NOTE_LABEL } from '@src/agent/records';
 import { createAgentSession, layerPort } from '@src/extension/agent-session';
 import { createModel, detectContext, resolveProfile } from '@src/llm';
 import type { ProviderKind, ReasoningEffort } from '@src/llm';
@@ -205,7 +206,9 @@ async function runOne(
     ms,
     cards: cards.map(c => `${c.answer}: ${c.target}`),
     handovers: host.handovers.length,
-    loopNotes: results.filter(t => /\[Nanobrowser note: you (made the same call|have repeated)/.test(t)).length,
+    loopNotes: results.filter(
+      t => t.includes(`${NOTE_LABEL} you made the same call`) || t.includes(`${NOTE_LABEL} you have repeated`),
+    ).length,
     compactions: branch.filter(e => e.type === 'compaction').length,
     estimate: ratios.length
       ? {

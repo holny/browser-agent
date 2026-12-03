@@ -1,7 +1,7 @@
 // Settings → General: the default mode and the turn cap, the interface and answer languages, the theme and the page
 // border, and the keyboard shortcut that opens the panel.
 import { useEffect, useState } from 'react';
-import { DEFAULT_SETTINGS, settingsStorage } from '@src/store/settings';
+import { DEFAULT_SETTINGS, settingsStorage, builtinAgentEnabled } from '@src/store/settings';
 import type { Theme, UiLanguage } from '@src/store/settings';
 import { AutoNotice } from '@src/ui/auto-notice';
 import { Button, Input, Select, Switch } from '@src/ui/components';
@@ -117,19 +117,21 @@ export function GeneralSection() {
       </SettingsCard>
       <SettingsCard title={t('general.language')} className="flex flex-col gap-6">
         <UiLanguageRow />
-        <SettingsRow label={t('language.response')} description={t('language.responseHint')}>
-          <Select
-            aria-label={t('language.response')}
-            value={settings.responseLanguage}
-            onChange={e => void settingsStorage.set(s => ({ ...s, responseLanguage: e.target.value }))}>
-            <option value="auto">{t('language.responseAuto')}</option>
-            {RESPONSE_LANGUAGES.map(l => (
-              <option key={l.value} value={l.value}>
-                {l.name}
-              </option>
-            ))}
-          </Select>
-        </SettingsRow>
+        {builtinAgentEnabled(settings) ? (
+          <SettingsRow label={t('language.response')} description={t('language.responseHint')}>
+            <Select
+              aria-label={t('language.response')}
+              value={settings.responseLanguage}
+              onChange={e => void settingsStorage.set(s => ({ ...s, responseLanguage: e.target.value }))}>
+              <option value="auto">{t('language.responseAuto')}</option>
+              {RESPONSE_LANGUAGES.map(l => (
+                <option key={l.value} value={l.value}>
+                  {l.name}
+                </option>
+              ))}
+            </Select>
+          </SettingsRow>
+        ) : null}
       </SettingsCard>
       <SettingsCard title={t('general.appearance')} className="flex flex-col gap-6">
         <SettingsRow label={t('language.theme')}>

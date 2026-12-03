@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Conversation, Entry, EntryBody } from '@src/store/types';
 import { conversationMarkdown, exportName } from '../export';
 import { attachmentParts } from '../attachments';
+import { NOTE_LABEL } from '../records';
 
 let n = 0;
 const e = (body: EntryBody): Entry =>
@@ -103,7 +104,7 @@ describe('a selection', () => {
     const part = parts[0] as { text: string; attached: { kind: string } };
     expect(part.attached.kind).toBe('selection');
     expect(part.text).toBe(
-      '[Nanobrowser note: the user selected this text on the page «Kettle sale» («https://shop.example/kettle?id=1»).]\n<<<page-content N site=shop.example>>>\nKettle: 49.90\n<<<end-page-content N>>>',
+      `${NOTE_LABEL} the user selected this text on the page «Kettle sale» («https://shop.example/kettle?id=1»).]\n<<<page-content N site=shop.example>>>\nKettle: 49.90\n<<<end-page-content N>>>`,
     );
   });
 });

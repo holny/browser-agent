@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import type { OpenPrompt } from '@src/ui/protocol';
+import type { V1Question } from '@src/opencode-v1/questions';
 import { t } from '@src/ui/i18n';
 import type { MessageKey } from '@src/ui/i18n';
 import { requestOptionalPermissions, useGrantedPermissions } from '@src/ui/optional-permissions';
@@ -292,6 +293,147 @@ function SaveFileCard({ prompt, answer }: { prompt: OpenPrompt; answer: (a: unkn
   );
 }
 
+function AgentQuestionCard({ prompt, answer }: { prompt: OpenPrompt; answer: (a: unknown) => void }) {
+  const questions = prompt.data.questions as V1Question[];
+  const [selected, setSelected] = useState<string[][]>(() => questions.map(() => []));
+  const [custom, setCustom] = useState<string[]>(() => questions.map(() => ''));
+  const [customSelected, setCustomSelected] = useState<boolean[]>(() => questions.map(() => false));
+  const answers = questions.map((question, index) => [
+    ...selected[index]!,
+    ...(customSelected[index] && custom[index]?.trim() ? [custom[index]!.trim()] : []),
+  ]);
+  return (
+    <Frame title={t('card.question.title')} tone="agent">
+      <form
+        onSubmit={event => {
+          event.preventDefault();
+          if (answers.every(items => items.length)) answer(answers);
+        }}>
+        {questions.map((question, index) => (
+          <fieldset key={index} className="flex flex-col gap-1 pb-3">
+            <legend className="font-semibold">{plain(question.header)}</legend>
+            <Line>{plain(question.question)}</Line>
+            {question.options.map((option, optionIndex) => (
+              <label key={optionIndex} className="flex gap-2">
+                <input
+                  type={question.multiple ? 'checkbox' : 'radio'}
+                  name={`${prompt.id}-${index}`}
+                  checked={selected[index]!.includes(option.label)}
+                  onChange={event => {
+                    setSelected(previous =>
+                      previous.map((values, i) =>
+                        i !== index
+                          ? values
+                          : question.multiple
+                            ? event.target.checked
+                              ? [...values, option.label]
+                              : values.filter(value => value !== option.label)
+                            : [option.label],
+                      ),
+                    );
+                    if (!question.multiple)
+                      setCustomSelected(previous => previous.map((value, i) => (i === index ? false : value)));
+                  }}
+                />
+                <span>
+                  {plain(option.label)}{' '}
+                  {option.description ? <span className="text-nb-muted">{plain(option.description)}</span> : null}
+                </span>
+              </label>
+            ))}
+            {question.custom ? (
+              <label className="flex gap-2">
+                <input
+                  type={question.multiple ? 'checkbox' : 'radio'}
+                  name={`${prompt.id}-${index}`}
+                  checked={customSelected[index]}
+                  onChange={event => {
+                    setCustomSelected(previous =>
+                      previous.map((value, i) => (i === index ? event.target.checked : value)),
+                    );
+                    if (!question.multiple)
+                      setSelected(previous => previous.map((values, i) => (i === index ? [] : values)));
+                  }}
+                />
+                <span>{t('card.question.custom')}</span>
+                <input
+                  type="text"
+                  aria-label={t('card.question.custom')}
+                  value={custom[index]}
+                  onChange={event =>
+                    setCustom(previous => previous.map((value, i) => (i === index ? event.target.value : value)))
+                  }
+                  className="min-w-0 flex-1 border border-nb-border bg-nb-bg"
+                />
+              </label>
+            ) : null}
+          </fieldset>
+        ))}
+        <Buttons>
+          <button type="submit" disabled={answers.some(items => !items.length)} className={primary}>
+            {t('composer.send')}
+          </button>
+          <button type="button" className={secondary} onClick={() => answer('reject')}>
+            {t('common.cancel')}
+          </button>
+        </Buttons>
+      </form>
+    </Frame>
+  );
+}
+
+function AgentPermissionCard({ prompt, answer }: { prompt: OpenPrompt; answer: (a: unknown) => void }) {
+  const d = prompt.data;
+  const canRemember = !!d.canRemember;
+  const tool = plain(d.tool);
+  const resources = (Array.isArray(d.resources) ? d.resources : [d.resources]).map(plain).filter(Boolean);
+  return (
+    <Frame
+      title={t('card.permission.title')}
+      tone="write"
+      onKeyDown={e => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canRemember) answer('approve-always');
+        else if (e.key === 'Enter') answer('approve');
+        else if (e.key === 'Escape') {
+          e.stopPropagation();
+          answer('decline');
+        }
+      }}>
+      {typeof d.description === 'string' && d.description ? (
+        <Line muted>{t('card.permission.task', { task: plain(d.description) })}</Line>
+      ) : null}
+      <Line>{plain(d.action)}</Line>
+      {tool ? <Line muted>{t('card.permission.tool', { tool })}</Line> : null}
+      {resources.length ? (
+        <div className="flex flex-col gap-1">
+          <Line muted>{t('card.permission.resources')}</Line>
+          {resources.map((r, i) => (
+            <p key={i} className="break-all border-l-2 border-nb-sky pl-2 font-mono text-xs">
+              {r}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {d.pattern ? <Line muted>{t('card.permission.pattern', { pattern: plain(d.pattern) })}</Line> : null}
+      <Line muted>{t('card.permission.untrusted')}</Line>
+      <Buttons>
+        <button type="button" className={primary} onClick={() => answer('approve')}>
+          {t('card.allowOnce')}
+        </button>
+        {canRemember ? (
+          <button type="button" className={secondary} onClick={() => answer('approve-always')}>
+            {t('card.permission.always')}
+          </button>
+        ) : null}
+        <button type="button" className={secondary} onClick={() => answer('decline')}>
+          {t('card.decline')}
+        </button>
+      </Buttons>
+    </Frame>
+  );
+}
+
 export function Cards({ prompts, answer }: { prompts: OpenPrompt[]; answer: (id: string, a: unknown) => void }) {
   if (!prompts.length) return null;
   return (
@@ -311,6 +453,10 @@ export function Cards({ prompts, answer }: { prompts: OpenPrompt[]; answer: (id:
             return <ConfirmCard key={p.id} prompt={p} answer={reply} />;
           case 'save-file':
             return <SaveFileCard key={p.id} prompt={p} answer={reply} />;
+          case 'agent-permission':
+            return <AgentPermissionCard key={p.id} prompt={p} answer={reply} />;
+          case 'agent-question':
+            return <AgentQuestionCard key={p.id} prompt={p} answer={reply} />;
           default:
             return null;
         }

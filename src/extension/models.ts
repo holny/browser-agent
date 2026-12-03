@@ -10,11 +10,13 @@ import {
   learnt,
   LOCAL_KINDS,
   providersStorage,
+  resolveProviderApiKey,
   settingsStorage,
   usableModel,
 } from '@src/store/settings';
 import type { LivePair } from '@src/store/types';
 import type { ResolvedModel } from '@src/agent/run';
+import { refreshLegacyProviderCredential } from '@src/store/external-providers';
 
 export class ModelUnavailable extends Error {}
 
@@ -38,6 +40,7 @@ export async function livePair(conversationId: string | null): Promise<LivePair 
 export async function resolveModel(pair: LivePair | null): Promise<ResolvedModel> {
   if (!pair) throw new ModelUnavailable('No model is chosen. Add one in Settings → Providers.');
   const ref = pair.model;
+  await refreshLegacyProviderCredential(ref.providerId);
   const providers = await providersStorage.get();
   const found = findModel(providers, ref);
   if (!found) throw new ModelUnavailable(`The model ${ref.model} is no longer configured. Choose another one.`);
@@ -45,6 +48,8 @@ export async function resolveModel(pair: LivePair | null): Promise<ResolvedModel
     throw new ModelUnavailable(`${ref.model} did not pass the tool-calling test and cannot run the agent.`);
   }
   const keys = await keysStorage.get();
+  resolveProviderApiKey(keys, found.provider);
+  const apiKey = keys[found.provider.id];
   // Ollama and LM Studio are asked again at the start of each run: the window a server loads can change. A server that
   // answers and has not loaded the model clears the loaded mark, so an old loaded number never raises the window; a slow
   // or silent server keeps what was found before.
@@ -83,7 +88,7 @@ export async function resolveModel(pair: LivePair | null): Promise<ResolvedModel
   const chat = createModel({
     kind: found.provider.kind,
     modelName: found.model.name,
-    apiKey: keys[found.provider.id],
+    apiKey,
     baseUrl: found.provider.baseUrl,
     maxOutputTokens: profile.maxOutput,
     // Ollama and LM Studio take one request at a time by default; more wait in the extension, not on the server.

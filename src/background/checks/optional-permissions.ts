@@ -76,7 +76,7 @@ const options = (op: string, extra: Record<string, unknown> = {}) =>
   chrome.runtime.sendMessage({ nbTest: 'options', op, ...extra }) as Promise<{ ok: boolean; body?: string }>;
 
 async function conversationOf(tabId: number): Promise<string | undefined> {
-  const scope = (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+  const scope = (await chrome.storage.session.get('agent.scope'))['agent.scope'] as
     { tabs: Record<string, { conversationId: string }> } | undefined;
   return scope?.tabs[tabId]?.conversationId;
 }
@@ -161,7 +161,7 @@ defineCheck({
         'the Save card in Auto mode',
       );
       report.cardInAuto = card.includes('nb-check-optional.csv');
-      report.askFirstShown = card.includes('Chrome asks you first to let Nanobrowser save files.');
+      report.askFirstShown = card.includes(`Chrome asks you first to let BrowserAgent save files.`);
       await panel(id, 'click', { label: 'Save' });
       const refused = await until(
         async () => (await panel(id, 'read')).body,
@@ -217,7 +217,7 @@ defineCheck({
       await waitForLoad(settings.id!);
       await until(
         async () => (await options('read')).body ?? '',
-        b => b.includes('Welcome to Nanobrowser'),
+        b => b.includes('Welcome to ' + "BrowserAgent" + ''),
         'the welcome page',
       );
       await options('click', { label: 'Next' });

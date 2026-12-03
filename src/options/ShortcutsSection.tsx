@@ -2,7 +2,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMemo, useState } from 'react';
 import { deleteShortcut, setPinned } from '@src/store/shortcuts';
-import { providersStorage } from '@src/store/settings';
+import { keysStorage, modelProviderName, providersStorage, selectableModels } from '@src/store/settings';
 import type { ProviderConfig } from '@src/store/settings';
 import { Button } from '@src/ui/components';
 import { useStorage } from '@src/ui/hooks';
@@ -20,16 +20,16 @@ const ICON_BUTTON =
 export function ShortcutsSection() {
   const shortcuts = useShortcuts();
   const providers = useStorage(providersStorage, NO_PROVIDERS);
+  const providerKeys = useStorage(keysStorage, {});
+  const [editing, setEditing] = useState<ShortcutDraft | null>(null);
   const models: ModelOption[] = useMemo(
     () =>
-      providers.flatMap(p =>
-        p.models
-          .filter(m => !m.noToolCalling)
-          .map(m => ({ ref: { providerId: p.id, model: m.name }, label: `${m.name} · ${p.name}` })),
-      ),
-    [providers],
+      selectableModels(providers, providerKeys, editing?.model).map(({ provider: p, model: m }) => ({
+        ref: { providerId: p.id, model: m.name },
+        label: `${m.name} · ${modelProviderName(p, m)}`,
+      })),
+    [providers, providerKeys, editing?.model],
   );
-  const [editing, setEditing] = useState<ShortcutDraft | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   return (
     <div className="flex flex-col gap-6">

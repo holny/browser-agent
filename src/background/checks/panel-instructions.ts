@@ -25,7 +25,7 @@ defineCheck({
     const page = (await options('read')).body ?? '';
     const image = await chrome.tabs.captureVisibleTab(settingsTab.windowId, { format: 'png' });
     await chrome.tabs.remove(settingsTab.id!);
-    const stored = (await chrome.storage.local.get('nb.settings'))['nb.settings'] as typeof DEFAULT_SETTINGS;
+    const stored = (await chrome.storage.local.get('agent.settings'))['agent.settings'] as typeof DEFAULT_SETTINGS;
 
     const fixture = await chrome.tabs.create({ url: `${FIXTURE_ORIGIN}/c-text.html`, active: false });
     await waitForLoad(fixture.id!);
@@ -56,7 +56,7 @@ defineCheck({
       }
       return report;
     } finally {
-      await chrome.storage.local.set({ 'nb.settings': { ...stored, customInstructions: '' } });
+      await chrome.storage.local.set({ 'agent.settings': { ...stored, customInstructions: '' } });
       await chrome.tabs.remove(view.id!).catch(() => undefined);
       await chrome.tabs.remove(fixture.id!).catch(() => undefined);
     }

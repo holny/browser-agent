@@ -19,8 +19,8 @@ import { defineCheck } from './registry';
 import { sleep, waitForLoad } from './helpers';
 import { panel } from './panel-chat';
 
-const NB_KEYS = ['nb.providers', 'nb.keys', 'nb.settings', 'nb.siteRules', UPGRADE_KEY, WHATS_NEW_KEY];
-const CARD = "What's new in Nanobrowser 0.3";
+const NB_KEYS = ['agent.providers', 'agent.keys', 'agent.settings', 'agent.siteRules', UPGRADE_KEY, WHATS_NEW_KEY];
+const CARD = `What's new in BrowserAgent 0.3`;
 // The quick start's first fixed starter.
 const STARTER = 'Summarize this page';
 
@@ -164,9 +164,9 @@ defineCheck({
       return {
         record,
         shortcuts,
-        siteRules: Object.keys(afterSecond['nb.siteRules'] as object),
-        providers: (afterSecond['nb.providers'] as Array<{ id: string }>).map(p => p.id),
-        defaultModel: (afterSecond['nb.settings'] as { defaultModel?: unknown }).defaultModel,
+        siteRules: Object.keys(afterSecond['agent.siteRules'] as object),
+        providers: (afterSecond['agent.providers'] as Array<{ id: string }>).map(p => p.id),
+        defaultModel: (afterSecond['agent.settings'] as { defaultModel?: unknown }).defaultModel,
         download: download?.filename ?? (canSeeDownloads ? null : 'not checked without the downloads permission'),
         allowLine: !allAllowed,
         images: { card: cardImage },

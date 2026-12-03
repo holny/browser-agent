@@ -46,6 +46,11 @@ const run = (patch: Partial<RunRecord>): RunRecord => ({
 });
 
 describe('the restore plan', () => {
+  it('does not claim an interrupted subagent made no changes or is safe to retry', () => {
+    const plan = planRestore(run({ status: 'running' }), [reply(['s', 'subagent']), intent('s', 'subagent')]);
+    expect(plan.results[0].text).toBe(INTERRUPTED_MUTATION);
+    expect(plan.results[0].text).not.toContain('safe to retry');
+  });
   it('a running run becomes interrupted; an intent with no result is INTERRUPTED; a call that never started is skipped', () => {
     const branch = [
       reply(['a', 'snapshot'], ['b', 'click', { target: { ref: 'a1' } }], ['c', 'click']),

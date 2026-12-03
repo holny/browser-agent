@@ -9,7 +9,7 @@ const PROVIDER = { id: 'key-check', kind: 'anthropic', name: 'Anthropic', models
 const options = (op: string, extra: Record<string, unknown> = {}) =>
   chrome.runtime.sendMessage({ nbTest: 'options', op, ...extra }) as Promise<{ ok: boolean }>;
 const storedKey = async () =>
-  ((await chrome.storage.local.get('nb.keys'))['nb.keys'] as Record<string, string> | undefined)?.[PROVIDER.id];
+  ((await chrome.storage.local.get('agent.keys'))['agent.keys'] as Record<string, string> | undefined)?.[PROVIDER.id];
 
 defineCheck({
   name: 'providers-key',
@@ -17,7 +17,7 @@ defineCheck({
   description:
     "Seeds a provider with a key and checks that it cannot be edited, only cleared; then types a new key, shows it with the eye, drops it with the cross, and checks that the next one is stored only after the check is pressed; then the same draft for the provider name; then the Add a provider menu's order, and that it opens above its button at the bottom of the window. Captures the key field with its two buttons, and the open menu.",
   async run() {
-    await chrome.storage.local.set({ 'nb.providers': [PROVIDER], 'nb.keys': { [PROVIDER.id]: 'old-key' } });
+    await chrome.storage.local.set({ 'agent.providers': [PROVIDER], 'agent.keys': { [PROVIDER.id]: 'old-key' } });
     const tab = await chrome.tabs.create({ url: chrome.runtime.getURL('/options.html#providers'), active: true });
     try {
       await waitForLoad(tab.id!);
@@ -63,7 +63,7 @@ defineCheck({
       if (!(await keyField())?.readOnly) failures.push('the key is still editable after saving');
 
       const storedName = async () =>
-        ((await chrome.storage.local.get('nb.providers'))['nb.providers'] as Array<{ name: string }>)[0]?.name;
+        ((await chrome.storage.local.get('agent.providers'))['agent.providers'] as Array<{ name: string }>)[0]?.name;
       await options('fill', { label: 'Name', text: 'My Claude' });
       await sleep(200);
       if ((await storedName()) !== 'Anthropic') failures.push('the name was stored while still a draft');
@@ -97,7 +97,7 @@ defineCheck({
       return { image, menuImage };
     } finally {
       await chrome.tabs.remove(tab.id!);
-      await chrome.storage.local.remove(['nb.providers', 'nb.keys']);
+      await chrome.storage.local.remove(['agent.providers', 'agent.keys']);
     }
   },
 });

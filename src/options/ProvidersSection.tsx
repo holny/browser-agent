@@ -8,12 +8,17 @@ import type { ConnectionResult, ModelList, ProviderKind } from '@src/llm';
 import type { ReasoningEffort } from '@src/llm/catalogue';
 import {
   autoWindow,
+  bindProviderApiKey,
   capabilityOf,
   DEFAULT_SETTINGS,
   findModel,
   keysStorage,
+  IMPORTED_PROVIDER_CREDENTIAL_WARNING,
   LOCAL_KINDS,
+  modelProviderName,
   providersStorage,
+  resolveProviderApiKey,
+  selectableModels,
   setContextWindow,
   settingsStorage,
   windowFromText,
@@ -24,7 +29,6 @@ import type { ModelRef } from '@src/store/types';
 import { newId } from '@src/store/conversations';
 import { Button, Input, Notice, Select } from '@src/ui/components';
 import { SettingsCard } from './SettingsCard';
-import { VoiceCard } from './VoiceCard';
 import { listProblem, saveTest, testModel, wholeTestOnAdd } from './model-test';
 import { effortRow } from '@src/side-panel/ModelMenu';
 import { useStorage } from '@src/ui/hooks';
@@ -33,11 +37,6 @@ import { t } from '@src/ui/i18n';
 import type { MessageKey } from '@src/ui/i18n';
 
 export const KINDS: Array<{ kind: ProviderKind; label: string; needsKey: boolean; baseUrl?: string }> = [
-  { kind: 'anthropic', label: 'Anthropic', needsKey: true },
-  { kind: 'openai', label: 'OpenAI', needsKey: true },
-  { kind: 'gemini', label: 'Google Gemini', needsKey: true },
-  { kind: 'openrouter', label: 'OpenRouter', needsKey: true },
-  { kind: 'bedrock', label: 'AWS Bedrock', needsKey: true, baseUrl: 'us-east-1' },
   { kind: 'ollama', label: 'Ollama', needsKey: false, baseUrl: 'http://localhost:11434' },
   { kind: 'lmstudio', label: 'LM Studio', needsKey: false, baseUrl: 'http://localhost:1234' },
   { kind: 'openai-compatible', label: 'OpenAI-compatible', needsKey: false, baseUrl: '' },
@@ -48,28 +47,24 @@ const EMPTY_KEYS: Record<string, string> = {};
 
 /**
  * Presets: cloud endpoints that speak chat completions, added as OpenAI-compatible providers but listed and named as
- * providers of their own.
+ * providers of their own. The internal build keeps the one the network actually uses.
  */
 const PRESETS: Array<{ id: string; label: string; baseUrl: string }> = [
-  { id: 'xai', label: 'xAI Grok', baseUrl: 'https://api.x.ai/v1' },
   { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' },
-  { id: 'mistral', label: 'Mistral', baseUrl: 'https://api.mistral.ai/v1' },
 ];
 
 /**
- * The Add a provider list: the vendors' own APIs (OpenAI, Anthropic, Google Gemini, then AWS Bedrock), with the
- * presets among them as providers of their own, then OpenRouter, the local servers and any other OpenAI-compatible
- * endpoint.
+ * The Add a provider list: DeepSeek, then the local servers and any other OpenAI-compatible endpoint. The other
+ * vendors' kinds stay in the LLM layer, so providers configured before this narrowing keep working.
  */
-const VENDORS: ProviderKind[] = ['openai', 'anthropic', 'gemini', 'bedrock'];
 const CHOICES: Array<{ value: string; label: string }> = [
-  ...VENDORS.map(kind => ({ value: kind, label: kindInfo(kind).label })),
   ...PRESETS.map(p => ({ value: p.id, label: p.label })),
-  ...KINDS.filter(k => !VENDORS.includes(k.kind)).map(k => ({ value: k.kind, label: k.label })),
+  ...KINDS.map(k => ({ value: k.kind, label: k.label })),
 ];
 
-function kindInfo(kind: ProviderKind) {
-  return KINDS.find(k => k.kind === kind)!;
+function kindInfo(kind: ProviderKind): { kind: ProviderKind; label: string; needsKey: boolean; baseUrl?: string } {
+  // A kind removed from the list (an older configuration) falls back to generic OpenAI-compatible handling.
+  return KINDS.find(k => k.kind === kind) ?? { kind, label: kind, needsKey: true };
 }
 
 /** Whether a provider needs a key: its kind does, or it is a preset, a cloud service that always does. */
@@ -86,6 +81,7 @@ const ICON_BUTTON =
 
 export function ProvidersSection() {
   const providers = useStorage(providersStorage, EMPTY_PROVIDERS);
+  const providerKeys = useStorage(keysStorage, EMPTY_KEYS);
   const settings = useStorage(settingsStorage, DEFAULT_SETTINGS);
 
   const add = async (choice: string) => {
@@ -102,11 +98,10 @@ export function ProvidersSection() {
     await providersStorage.set(list => [...list, provider]);
   };
 
-  const choices = providers.flatMap(p =>
-    p.models
-      .filter(m => !m.noToolCalling)
-      .map(m => ({ value: `${p.id}\u0000${m.name}`, label: `${p.name} · ${m.name}` })),
-  );
+  const choices = selectableModels(providers, providerKeys, settings.defaultModel).map(({ provider: p, model: m }) => ({
+    value: `${p.id}\u0000${m.name}`,
+    label: `${m.name} · ${modelProviderName(p, m)}`,
+  }));
   const current = settings.defaultModel
     ? `${settings.defaultModel.providerId}\u0000${settings.defaultModel.model}`
     : '';
@@ -158,7 +153,6 @@ export function ProvidersSection() {
           <WindowField key={current} model={settings.defaultModel} providers={providers} />
         ) : null}
       </SettingsCard>
-      <VoiceCard />
       <SettingsCard title={t('settings.nav.providers')} className="flex flex-col gap-4">
         <Notice tone="ok">{t('models.keysNote')}</Notice>
         {providers.length ? (
@@ -257,7 +251,7 @@ function AddProvider({ onAdd }: { onAdd: (choice: string) => void }) {
  * A menu in place of a select, so it can open above its button when there is not room for it below (the browser
  * places a native select's list itself). Built like the composer's mode menu: arrow keys move, Escape closes.
  */
-function ChoiceMenu({
+export function ChoiceMenu({
   label,
   choices,
   value,
@@ -386,15 +380,35 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
   const queue = useRef<Promise<void>>(Promise.resolve());
   const testing = testingModels.size > 0;
   const key = keys[provider.id] ?? '';
+  let credentialWarning: string | undefined;
+  try {
+    resolveProviderApiKey(keys, provider);
+  } catch {
+    credentialWarning = IMPORTED_PROVIDER_CREDENTIAL_WARNING;
+  }
   const name = provider.name.trim();
+  // 尚未保存的输入密钥：「列出模型」优先用它，别让用户点了按钮却发出无认证的请求。
+  const [keyDraft, setKeyDraft] = useState('');
+  const keyDraftTarget = useRef<string | undefined>(undefined);
+  const targetOf = (p: ProviderConfig) => JSON.stringify([p.kind, p.baseUrl]);
 
-  /** Lists the models with `apiKey`, the key just saved when called on saving it. */
-  const fetchModels = async (apiKey = key) => {
+  /** Lists the models with `apiKey`, preferring the key typed in the field, else the saved one. */
+  const fetchModels = async () => {
     const asked = ++listAsked.current;
     setListError(null);
     setListing(true);
     try {
-      const list = await listModels({ kind: provider.kind, apiKey, baseUrl: provider.baseUrl });
+      const fresh = (await providersStorage.get()).find(p => p.id === provider.id);
+      if (!fresh || targetOf(fresh) !== targetOf(provider))
+        throw new Error('Provider address changed. Review the address and try again.');
+      const stored = await keysStorage.get();
+      resolveProviderApiKey(stored, fresh);
+      const draft = keyDraft.trim();
+      if (draft && keyDraftTarget.current !== targetOf(fresh))
+        throw new Error('Provider address changed. Clear and re-enter the draft key for this address.');
+      const imported = /^ext-[0-9a-f]{8}$/.test(fresh.id) || stored[fresh.id]?.startsWith('provider-key:');
+      const apiKey = draft ? (imported ? bindProviderApiKey(fresh, draft) : draft) : stored[fresh.id];
+      const list = await listModels({ kind: fresh.kind, apiKey, baseUrl: fresh.baseUrl });
       if (asked !== listAsked.current) return;
       setListed(list);
       setShowAll(!list.models.length);
@@ -430,25 +444,33 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
 
   const enqueue = (modelName: string, mode: 'whole' | 'add', queuedAt: string) => {
     setTestingModels(prev => new Set(prev).add(modelName));
-    queue.current = queue.current.then(async () => {
-      const fresh = (await providersStorage.get()).find(p => p.id === provider.id);
-      const usedKey = (await keysStorage.get())[provider.id] ?? '';
-      if (
-        fresh?.models.some(m => m.name === modelName) &&
-        (fresh.baseUrl ?? '') === queuedAt &&
-        !(needsKey(fresh) && !usedKey)
-      ) {
-        const test = await testModel(fresh, modelName, usedKey, mode === 'whole' || wholeTestOnAdd(fresh));
-        const r = test.result;
-        if (r) setResults(prev => ({ ...prev, [modelName]: r }));
-        await saveTest(fresh.id, fresh.baseUrl, modelName, test);
-      }
-      setTestingModels(prev => {
-        const next = new Set(prev);
-        next.delete(modelName);
-        return next;
+    queue.current = queue.current
+      .then(async () => {
+        const fresh = (await providersStorage.get()).find(p => p.id === provider.id);
+        const stored = await keysStorage.get();
+        if (fresh) resolveProviderApiKey(stored, fresh);
+        const usedKey = stored[provider.id] ?? '';
+        if (
+          fresh?.models.some(m => m.name === modelName) &&
+          (fresh.baseUrl ?? '') === queuedAt &&
+          !(needsKey(fresh) && !usedKey)
+        ) {
+          const test = await testModel(fresh, modelName, usedKey, mode === 'whole' || wholeTestOnAdd(fresh));
+          const r = test.result;
+          if (r) setResults(prev => ({ ...prev, [modelName]: r }));
+          await saveTest(fresh.id, fresh.baseUrl, modelName, test);
+        }
+      })
+      .catch(() => {
+        setListError({ message: IMPORTED_PROVIDER_CREDENTIAL_WARNING, originRefused: false });
+      })
+      .finally(() => {
+        setTestingModels(prev => {
+          const next = new Set(prev);
+          next.delete(modelName);
+          return next;
+        });
       });
-    });
   };
 
   const testAll = () => {
@@ -505,18 +527,36 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
             <KeyField
               label={keyLabel}
               saved={key}
-              onSave={value =>
+              onDraftChange={value => {
+                if (!keyDraft || !value) keyDraftTarget.current = targetOf(provider);
+                setKeyDraft(value);
+              }}
+              onSave={value => {
+                if (keyDraftTarget.current !== targetOf(provider)) {
+                  setListError({
+                    message: 'Provider address changed. Clear and re-enter the draft key for this address.',
+                    originRefused: false,
+                  });
+                  return;
+                }
                 void keysStorage
-                  .set(k => ({ ...k, [provider.id]: value }))
+                  .set(k => ({
+                    ...k,
+                    [provider.id]:
+                      /^ext-[0-9a-f]{8}$/.test(provider.id) || key.startsWith('provider-key:')
+                        ? bindProviderApiKey(provider, value)
+                        : value,
+                  }))
                   .then(() => {
                     // An OpenAI-compatible endpoint lists only once it has an address.
-                    if (provider.kind !== 'openai-compatible' || provider.baseUrl) void fetchModels(value);
+                    if (provider.kind !== 'openai-compatible' || provider.baseUrl) void fetchModels();
                     runTests(
                       provider.models.map(m => m.name),
                       'add',
                     );
                   })
-              }
+                  .catch(() => setListError({ message: IMPORTED_PROVIDER_CREDENTIAL_WARNING, originRefused: false }));
+              }}
               onClear={() => {
                 // A list still running for the old key is dropped, and its refusal goes with it.
                 listAsked.current++;
@@ -539,6 +579,10 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
               placeholder={provider.kind === 'bedrock' ? 'us-east-1' : info.baseUrl || 'http://localhost:8000/v1'}
               onChange={e => {
                 const baseUrl = e.target.value;
+                listAsked.current++;
+                setListing(false);
+                setListed({ models: [], hidden: [] });
+                setResults({});
                 void providersStorage.set(list => list.map(p => (p.id === provider.id ? withBaseUrl(p, baseUrl) : p)));
               }}
               onFocus={() => (urlAtFocus.current = provider.baseUrl ?? '')}
@@ -603,6 +647,7 @@ function ProviderItem({ provider }: { provider: ProviderConfig }) {
           ) : null}
         </Line>
       </div>
+      {credentialWarning ? <Notice tone="warn">{credentialWarning}</Notice> : null}
       {listError ? (
         listError.originRefused ? (
           <OriginFix kind={provider.kind} />
@@ -700,13 +745,20 @@ function KeyField({
   saved,
   onSave,
   onClear,
+  onDraftChange,
 }: {
   label: string;
   saved: string;
   onSave: (value: string) => void;
   onClear: () => void;
+  /** 草稿变化上抛：让「列出模型」也能用尚未保存的输入值。 */
+  onDraftChange?: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState('');
+  const setDraft = (value: string) => {
+    setDraftState(value);
+    onDraftChange?.(value);
+  };
   if (saved) {
     return (
       <div className="group flex items-center gap-1">
@@ -735,6 +787,10 @@ function KeyField({
         className="w-full sm:max-w-sm"
         value={draft}
         onChange={setDraft}
+        // 失焦即保存（与回车一致）：点了「列出模型」等其他按钮时，输入的密钥不会丢。
+        onBlur={() => {
+          if (typed) save();
+        }}
         onKeyDown={e => {
           if (e.key === 'Enter') save();
           else if (e.key === 'Escape' && draft) {
@@ -774,12 +830,14 @@ export function KeyInput({
   value,
   onChange,
   onKeyDown,
+  onBlur,
 }: {
   label: string;
   className?: string;
   value: string;
   onChange: (value: string) => void;
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
+  onBlur?: () => void;
 }) {
   const [shown, setShown] = useState(false);
   const toggle = shown ? t('models.hideKey') : t('models.showKey');
@@ -794,6 +852,7 @@ export function KeyInput({
         value={value}
         onChange={e => onChange(e.target.value)}
         onKeyDown={onKeyDown}
+        onBlur={onBlur}
       />
       <button
         type="button"

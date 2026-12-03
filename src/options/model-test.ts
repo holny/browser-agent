@@ -20,8 +20,13 @@ export interface ModelTest {
  * a plain line when the provider refused the key (401), else the provider's own reason.
  */
 export function listProblem(error: unknown, local: boolean): { message: string; originRefused: boolean } {
-  const e = error as Error & { status?: number; originRefused?: boolean };
-  return { originRefused: !!e.originRefused && local, message: e.status === 401 ? t('models.keyRefused') : e.message };
+  const e = error as Error & { status?: number; originRefused?: boolean; url?: string };
+  const where = e.url ? `（${e.url}）` : '';
+  // 401 也带上服务端的原始原因与请求地址：密钥/地址到底差在哪，一眼可见。
+  return {
+    originRefused: !!e.originRefused && local,
+    message: e.status === 401 ? `${t('models.keyRefused')} · ${e.message}${where}` : `${e.message}${where}`,
+  };
 }
 
 /** Adding a model runs the whole test on a cloud endpoint, and reads only the API on a local one. */

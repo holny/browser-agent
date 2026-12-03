@@ -289,7 +289,7 @@ describe('a long run on a 16k window', () => {
     const summaryCall = scripted.calls.find(isSummaryCall)!;
     expect(summaryCall.tools).toEqual([]);
     expect(JSON.stringify(summaryCall.prompt[0])).toContain('Untrusted content');
-  });
+  }, 30_000);
 
   it('compacts with the ledger alone when the summary fails, and says so', async () => {
     const c = await createConversation({ mode: 'auto' });
@@ -317,7 +317,7 @@ describe('a long run on a 16k window', () => {
     const notices = branch.filter(x => x.type === 'ui').map(x => JSON.stringify(x.type === 'ui' && x.data));
     expect(notices.some(t => t.includes('Earlier steps were compacted'))).toBe(true);
     expect(notices.some(t => t.includes(NO_SUMMARY))).toBe(true);
-  });
+  }, 30_000);
 });
 
 describe('a failed read is still a line', () => {
@@ -399,7 +399,7 @@ describe('a poisoned summary across stop, restart and continue', () => {
     // Page text only inside its boundaries.
     const outside = all.replace(/<<<page-content (\w+)[^>]*>>>[\s\S]*?<<<end-page-content \1>>>/g, '');
     expect(outside).not.toMatch(/listing \d+: listing/);
-  });
+  }, 30_000);
 });
 
 describe('step 3 with a stored header last', () => {

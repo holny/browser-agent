@@ -7,13 +7,15 @@ import { FIXTURE_ORIGIN } from '../fixtures-config';
 import { defineCheck } from './registry';
 import { sleep, waitForLoad } from './helpers';
 import { panel, scriptReplies, seedFixtureModel } from './panel-chat';
+import { STORAGE_PREFIX } from '../../store/identifiers';
 
 type Theme = 'light' | 'dark';
 const THEMES: Theme[] = ['light', 'dark'];
 
 async function setTheme(theme: Theme | 'system'): Promise<void> {
-  const stored = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
-  await chrome.storage.local.set({ 'nb.settings': { ...stored, theme } });
+  const key = `${STORAGE_PREFIX}.settings`;
+  const stored = (await chrome.storage.local.get(key))[key] ?? {};
+  await chrome.storage.local.set({ [key]: { ...stored, theme } });
   await sleep(400);
 }
 
@@ -26,7 +28,8 @@ defineCheck({
   title: 'The brand in light and dark',
   description: 'Screenshots of the panel, a write card, Recent tasks, Settings and the welcome page in both themes.',
   async run() {
-    const stored = (await chrome.storage.local.get('nb.settings'))['nb.settings'] as { theme?: Theme } | undefined;
+    const key = `${STORAGE_PREFIX}.settings`;
+    const stored = (await chrome.storage.local.get(key))[key] as { theme?: Theme } | undefined;
     const before = stored?.theme ?? 'system';
     await seedFixtureModel();
     await scriptReplies([

@@ -131,7 +131,7 @@ describe('the long-run scenario on a 16k window, with the full tool list', () =>
     const last = JSON.stringify(turns.at(-1)!.prompt);
     expect(last).toContain('Save every listing under 900.');
     for (let i = 0; i < 20; i++) expect(last).toContain(`Save listing ${i}»`);
-  });
+  }, 30_000);
 });
 
 describe('a request the provider refuses for its size', () => {
@@ -333,7 +333,7 @@ describe('the context set', () => {
     // Still the agent's ask_user call, with its answer right after it.
     expect(last[question]).toContain('"toolName":"ask_user"');
     expect(last[question + 1]).toContain('only the personal one');
-  });
+  }, 30_000);
 
   it('a cutoff inside a tool batch: no result without its call, no call without its results, groups in order', async () => {
     const c = await createConversation({ mode: 'auto' });

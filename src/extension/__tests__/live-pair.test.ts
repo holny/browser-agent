@@ -3,6 +3,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
+import { STORAGE_PREFIX } from '@src/store/identifiers';
 import { getConversation, updateConversation } from '@src/store/conversations';
 import { closeDb, db } from '@src/store/db';
 import {
@@ -93,7 +94,7 @@ describe('settings', () => {
   it("keeps a run's window, and a stated window below the user's number replaces that number", async () => {
     const entry = (overrides: object) => ({ name: 'm', overrides, tested: { vision: false, at: '' } });
     const { local } = fakeChrome({
-      'nb.providers': [
+      [`${STORAGE_PREFIX}.providers`]: [
         {
           id: 'p',
           kind: 'openrouter',
@@ -105,13 +106,13 @@ describe('settings', () => {
     await providersStorage.get();
     await learnFacts('p', undefined, 'm', { contextWindow: 131_072 });
     await learnFacts('p', undefined, 'n', { contextWindow: 131_072 });
-    const [m, n] = (local['nb.providers'] as ProviderConfig[])[0].models;
+    const [m, n] = (local[`${STORAGE_PREFIX}.providers`] as ProviderConfig[])[0].models;
     expect(m.tested).toMatchObject({ contextWindow: 131_072, vision: false });
     expect(m.overrides).toEqual({ vision: true });
     // A stated window at or above the user's number leaves it.
     expect(n.overrides).toEqual({ contextWindow: 10_000 });
     await learnFacts('p', undefined, 'm', { contextWindow: 100_000 });
-    expect((local['nb.providers'] as ProviderConfig[])[0].models[0].overrides).toEqual({ vision: true });
+    expect((local[`${STORAGE_PREFIX}.providers`] as ProviderConfig[])[0].models[0].overrides).toEqual({ vision: true });
   });
 
   it('reads the context window field: empty is Auto, a whole number from 16,384 to 2,000,000 is taken', () => {
@@ -154,14 +155,14 @@ describe('settings', () => {
 
   it("stores the user's window on the model's entry, over every other source, and removes it for Auto", async () => {
     const { local } = fakeChrome({
-      'nb.providers': [
+      [`${STORAGE_PREFIX}.providers`]: [
         { id: 'p', kind: 'openrouter', name: 'P', models: [{ name: 'm', tested: { contextWindow: 90_000, at: '' } }] },
       ],
     });
     await providersStorage.get();
     const ref = { providerId: 'p', model: 'm' };
     await setContextWindow(ref, 300_000);
-    const entry = () => (local['nb.providers'] as ProviderConfig[])[0].models[0];
+    const entry = () => (local[`${STORAGE_PREFIX}.providers`] as ProviderConfig[])[0].models[0];
     expect(entry().overrides).toEqual({ contextWindow: 300_000 });
     expect(resolveProfile({ kind: 'openrouter', modelName: 'm', ...entry() }).contextWindow).toBe(300_000);
     await setContextWindow(ref, null);
@@ -183,11 +184,11 @@ describe('settings', () => {
 });
 
 describe('the live pair', () => {
-  it('is kept under nb.live.<id> in storage.session and removed with the conversation', async () => {
+  it('is kept under the edition live key in storage.session and removed with the conversation', async () => {
     const { session } = fakeChrome();
     const pair = { model: { providerId: 'a', model: 'claude-sonnet-5-5' }, reasoning: 'high' as const };
     await setLive('c1', pair);
-    expect(session['nb.live.c1']).toEqual(pair);
+    expect(session[`${STORAGE_PREFIX}.live.c1`]).toEqual(pair);
     expect(await getLive('c1')).toEqual(pair);
     await removeLive('c1');
     expect(await getLive('c1')).toBeUndefined();
@@ -195,8 +196,11 @@ describe('the live pair', () => {
 
   it('a run uses the key, then a pair made from the settings', async () => {
     fakeChrome({
-      'nb.settings': settings({ defaultModel: { providerId: 'a', model: 'claude-sonnet-5-5' }, reasoning: 'medium' }),
-      'nb.providers': PROVIDERS,
+      [`${STORAGE_PREFIX}.settings`]: settings({
+        defaultModel: { providerId: 'a', model: 'claude-sonnet-5-5' },
+        reasoning: 'medium',
+      }),
+      [`${STORAGE_PREFIX}.providers`]: PROVIDERS,
     });
     // No key: the setting's effort for a model that reasons.
     expect(await livePair('c1')).toEqual({
@@ -211,16 +215,25 @@ describe('the live pair', () => {
 
   it('makes None for a model that does not reason or is unknown, and nothing without any model', async () => {
     fakeChrome({
-      'nb.settings': settings({ defaultModel: { providerId: 'o', model: 'gpt-4o' }, reasoning: 'high' }),
-      'nb.providers': PROVIDERS,
+      [`${STORAGE_PREFIX}.settings`]: settings({
+        defaultModel: { providerId: 'o', model: 'gpt-4o' },
+        reasoning: 'high',
+      }),
+      [`${STORAGE_PREFIX}.providers`]: PROVIDERS,
     });
     expect((await livePair(null))?.reasoning).toBe('none');
     fakeChrome({
-      'nb.settings': settings({ defaultModel: { providerId: 'o', model: 'unknown-model' }, reasoning: 'high' }),
-      'nb.providers': PROVIDERS,
+      [`${STORAGE_PREFIX}.settings`]: settings({
+        defaultModel: { providerId: 'o', model: 'unknown-model' },
+        reasoning: 'high',
+      }),
+      [`${STORAGE_PREFIX}.providers`]: PROVIDERS,
     });
     expect((await livePair(null))?.reasoning).toBe('none');
-    fakeChrome({ 'nb.settings': settings({ defaultModel: null }), 'nb.providers': [] });
+    fakeChrome({
+      [`${STORAGE_PREFIX}.settings`]: settings({ defaultModel: null }),
+      [`${STORAGE_PREFIX}.providers`]: [],
+    });
     expect(await livePair('c1')).toBeNull();
   });
 });
@@ -228,12 +241,18 @@ describe('the live pair', () => {
 describe('a model that is no longer configured', () => {
   it("falls back to the default model, then the first usable one, keeping the pair's effort", async () => {
     fakeChrome({
-      'nb.settings': settings({ defaultModel: { providerId: 'o', model: 'gpt-4o' }, reasoning: 'low' }),
-      'nb.providers': PROVIDERS,
+      [`${STORAGE_PREFIX}.settings`]: settings({
+        defaultModel: { providerId: 'o', model: 'gpt-4o' },
+        reasoning: 'low',
+      }),
+      [`${STORAGE_PREFIX}.providers`]: PROVIDERS,
     });
     await setLive('c1', { model: { providerId: 'gone', model: 'x' }, reasoning: 'high' });
     expect(await livePair('c1')).toEqual({ model: { providerId: 'o', model: 'gpt-4o' }, reasoning: 'high' });
-    fakeChrome({ 'nb.settings': settings({ defaultModel: null, reasoning: 'medium' }), 'nb.providers': PROVIDERS });
+    fakeChrome({
+      [`${STORAGE_PREFIX}.settings`]: settings({ defaultModel: null, reasoning: 'medium' }),
+      [`${STORAGE_PREFIX}.providers`]: PROVIDERS,
+    });
     expect(await livePair(null)).toEqual({
       model: { providerId: 'a', model: 'claude-sonnet-5-5' },
       reasoning: 'medium',

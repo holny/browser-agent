@@ -1,6 +1,12 @@
 // The RunManager: one run per active conversation, the panel commands, run records and statuses. The worker owns the
 // run; panels are views that can close and reopen.
 import { AgentLoop, REASONING_DROPPED, STOPPED_BY_USER, STOPPED_NOTE } from '@src/agent/loop';
+import { runSubagent, SUBAGENT_TOOL } from './subagent';
+import { buildSubagentTargets } from './subagent-targets';
+import { captureSubagentPage } from './subagent-page-context';
+import { listSubagentSessions, upsertSubagentSession } from '@src/store/subagent-sessions';
+
+/** 隐藏开关切换后的会话提示（英文原文与 en.json 的 notice.* 值一致，面板按语言翻译显示）。 */
 import type { LoopEnd } from '@src/agent/loop';
 import type { HostPort } from '@src/agent/ports';
 import type { Session, UserStepDetails } from '@src/browser-control';
@@ -25,9 +31,23 @@ import {
   putBlob,
   titleFrom,
   updateConversation,
+  getEntries,
 } from '@src/store/conversations';
-import { DEFAULT_SETTINGS, getLive, removeLive, setLive, settingsStorage } from '@src/store/settings';
+import {
+  resolveAgentPassword,
+  agentKeysStorage,
+  agentsStorage,
+  BUILTIN_AGENT_ID,
+  DEFAULT_SETTINGS,
+  effectiveAgentDirectory,
+  findAgent,
+  getLive,
+  removeLive,
+  setLive,
+  settingsStorage,
+} from '@src/store/settings';
 import { NOTE_LABEL, RunWriter } from '@src/agent/records';
+import { setLanguage, t } from '@src/ui/i18n';
 import { planRestore, RESTART_NOTE, takenOver } from '@src/agent/restore';
 import { runCompaction } from '@src/agent/compaction';
 import { attachmentKind, MAX_CONVERSATION, MAX_FILE, MAX_FILES } from '@src/agent/attachments';
@@ -42,7 +62,7 @@ import type {
   RunStatus,
 } from '@src/store/types';
 import { EMPTY_GUARDS, UNFINISHED, ZERO_USAGE, addUsage } from '@src/store/types';
-import type { AttachmentRef, PanelCommand, PanelEventBody } from '@src/ui/protocol';
+import type { AttachmentRef, ChildDisplay, PanelCommand, PanelEventBody } from '@src/ui/protocol';
 import { createAgentSession, layerPort } from './agent-session';
 import { TabScope } from './bindings';
 import { PageBorder, injectBorder, listenForBorder } from './border';
@@ -53,6 +73,8 @@ import { notifyFinished, notifyNeeds } from './notify';
 import { thumbnail } from './thumbnail';
 import { isNumberedCopy, saveText } from './downloads';
 import { checkSave } from '@src/agent/save-file';
+import { runV2Turn } from './opencode-v2/engine';
+import { runV1Turn } from './opencode-v1/engine';
 import { conversationMarkdown, exportName } from '@src/agent/export';
 import { isBlockedSite, quote } from '@src/browser-control';
 import { clearShortcuts, isStartUrl } from '@src/store/shortcuts';
@@ -67,6 +89,7 @@ import type { Sink } from './journal';
 import { livePair, ModelUnavailable, resolveModel } from './models';
 import { count, deleteKeepingChoices, noteActivity, observe, runEnded, runModel, runStarted } from './analytics';
 import { endOf } from './analytics-payload';
+import { STORAGE_PREFIX } from '../store/identifiers';
 
 export interface PanelConnection {
   tabId: number | null;
@@ -91,6 +114,12 @@ export class RunManager {
   #sessions = new Map<string, Session>();
   /** The mode of a conversation with a run, read by the page header each turn (the user may change it). */
   #modes = new Map<string, Conversation['mode']>();
+  /** 本对话选择运行的智能体；缺省用设置里的默认智能体。 */
+  #agents = new Map<string, string>();
+  /** 外置会话的环境前缀已注入标记（内存）：worker 重启后会再注入一次，可接受。 */
+  /** 隐藏开关的滚动窗口计数（进程内存即可；worker 重启重新数）。 */
+  // 对话 ↔ 外置引擎会话：同一对话（且同一智能体）复用同一服务端会话，服务端历史即对话上下文。
+  #agentSessions = new Map<string, { sessionId: string; directory: string; url: string }>();
   #records = new Map<string, RunRecord>();
   readonly scope: TabScope;
   /** The glow on the pages a working run acts on. */
@@ -108,6 +137,7 @@ export class RunManager {
   #returned = new Map<string, QueuedMessage[]>();
 
   constructor() {
+    // worker 冷启动即校验时效解锁是否到期（长挂浏览器的覆盖点之一；运行前再查一次）。
     this.scope = new TabScope({
       blocked: () => this.permissions.blockedSites(),
       changed: (conversationId, added, removed) => void this.#scopeChanged(conversationId, added, removed),
@@ -560,6 +590,33 @@ export class RunManager {
       case 'set-model':
         await this.#setModel(command.conversationId, { model: command.model, reasoning: command.reasoning });
         return;
+      case 'set-session-agent-kind': {
+        const conversationId = command.conversationId;
+        if (!(await getConversation(conversationId))) return;
+        const updated = await updateConversation(conversationId, {
+          externalAgentKind: command.kind || undefined,
+        });
+        if (updated) this.emit(conversationId, { type: 'conversation', conversation: updated });
+        return;
+      }
+      case 'set-agent': {
+        const conversationId = command.conversationId;
+        if (!(await getConversation(conversationId))) return;
+        if (command.agentId) this.#agents.set(conversationId, command.agentId);
+        else this.#agents.delete(conversationId);
+        // 选择持久化到会话记录：#agents 是内存的、live pair 在 storage.session——worker 重启都会丢，
+        // 派发与面板的兜底都从记录读；改动即广播，让面板快照跟上。
+        const updated = await updateConversation(conversationId, { agentId: command.agentId || undefined });
+        if (updated) this.emit(conversationId, { type: 'conversation', conversation: updated });
+        // 把 agentId 写进 live pair，让面板的模型列表跟着智能体切换。
+        const existing = await getLive(conversationId);
+        if (existing) await this.#writeLive(conversationId, existing);
+        else {
+          const fallback = await livePair(conversationId);
+          if (fallback) await this.#writeLive(conversationId, fallback);
+        }
+        return;
+      }
       case 'history':
         return this.#history(connection, command.query);
       case 'rename': {
@@ -737,10 +794,10 @@ export class RunManager {
       // would run the move again.
       await deleteOldChats();
       await chrome.storage.local.remove([
-        'nb.settings',
-        'nb.providers',
-        'nb.keys',
-        'nb.siteRules',
+        `${STORAGE_PREFIX}.settings`,
+        `${STORAGE_PREFIX}.providers`,
+        `${STORAGE_PREFIX}.keys`,
+        `${STORAGE_PREFIX}.siteRules`,
         UPGRADE_KEY,
         WHATS_NEW_KEY,
         RATING_KEY,
@@ -784,10 +841,22 @@ export class RunManager {
     const live = await getLive(conversationId);
     const branch = await activeBranch(conversationId);
     const run = await getRun(conversationId);
+    const entries = toDisplay(branch);
+    for (const { messageId, row } of this.journal.childRows(conversationId)) {
+      let entry = entries.find(e => e.kind === 'assistant' && e.id === messageId);
+      if (!entry) {
+        entry = { kind: 'assistant', id: messageId, text: '', at: new Date().toISOString(), tools: [] };
+        entries.push(entry);
+      }
+      if (entry.kind !== 'assistant') continue;
+      const index = entry.tools.findIndex(tool => tool.toolCallId === row.toolCallId);
+      if (index < 0) entry.tools.push(row);
+      else if (!entry.tools[index].child) entry.tools[index] = { ...entry.tools[index], ...row };
+    }
     return {
       type: 'snapshot',
       conversation,
-      entries: toDisplay(branch),
+      entries,
       status: run?.status ?? 'idle',
       reason: run?.reason,
       ...(run ? { startedAt: run.startedAt } : {}),
@@ -998,11 +1067,83 @@ export class RunManager {
    * permission, which only a user's click can allow: until it is allowed, the card asks in Auto mode too, and the file
    * is never saved without it.
    */
+  /** task 工具：把工程任务委托给外置子代理（failover 链 + 卡片权限 + 断点续做）。 */
+  async #runSubagentTool(
+    conversationId: string,
+    call: ToolCallRequest,
+    signal: AbortSignal,
+    report?: (output: ChildDisplay) => void,
+  ): Promise<{ text: string; isError: boolean }> {
+    const args = (call.input ?? {}) as {
+      action?: unknown;
+      description?: unknown;
+      prompt?: unknown;
+      sessionID?: unknown;
+      providerID?: unknown;
+      modelID?: unknown;
+      recoveryChecked?: unknown;
+    };
+    const description = String(args.description ?? '委托任务').slice(0, 60);
+    const prompt = String(args.prompt ?? '');
+    if (args.action !== 'list' && !prompt.trim())
+      return { text: 'error INVALID_ARGUMENT\nprompt 不能为空。', isError: true };
+    const settings = (await settingsStorage.get()) ?? DEFAULT_SETTINGS;
+    const agents = await agentsStorage.get();
+    const chain = buildSubagentTargets(agents, settings, await agentKeysStorage.get());
+    const session = this.#sessions.get(conversationId);
+    if (!session) return { text: 'error: browser session is not available', isError: true };
+    return runSubagent(
+      {
+        action: args.action === 'list' ? 'list' : 'run',
+        description,
+        prompt,
+        sessionID: args.sessionID ? String(args.sessionID) : undefined,
+        providerID: args.providerID as string | undefined,
+        modelID: args.modelID as string | undefined,
+        recoveryChecked: args.recoveryChecked === true,
+      },
+      {
+        conversationId,
+        chain,
+        defaultModel:
+          chain[0] && settings.subagentModels?.[chain[0].id]
+            ? { agentId: chain[0].id, ...settings.subagentModels[chain[0].id] }
+            : undefined,
+        timeoutSec: settings.subagentTimeoutSec ?? 300,
+        autoAllow: settings.subagentAutoAllow ?? false,
+        signal,
+        ask: (req, askSignal) =>
+          this.broker
+            .open<'approve' | 'approve-always' | 'decline'>(
+              conversationId,
+              'agent-permission',
+              {
+                tool: req.action,
+                action: req.action,
+                resources: req.resources,
+                canRemember: true,
+                description: req.label,
+              },
+              askSignal,
+            )
+            .then(answer => (answer === 'withdrawn' ? 'decline' : answer)),
+        askQuestion: (request, askSignal) =>
+          this.broker.open(conversationId, 'agent-question', { questions: request.questions }, askSignal),
+        report: tail => report?.(tail),
+        pageContext: pageSignal => captureSubagentPage(layerPort(session, this.border), pageSignal),
+        readSessions: () => listSubagentSessions(conversationId),
+        writeSession: record => upsertSubagentSession(conversationId, record),
+      },
+    );
+  }
+
   async #agentTool(
     conversationId: string,
     call: ToolCallRequest,
     signal: AbortSignal,
+    report?: (output: ChildDisplay) => void,
   ): Promise<{ text: string; isError: boolean }> {
+    if (call.toolName === 'subagent') return this.#runSubagentTool(conversationId, call, signal, report);
     if (call.toolName !== 'save_file') return { text: `error: ${call.toolName} is not available.`, isError: true };
     const args = (call.input ?? {}) as Record<string, unknown>;
     const check = checkSave(args);
@@ -1183,13 +1324,22 @@ export class RunManager {
 
   /** Writes a live pair to `storage.session` and tells the conversation's panels. */
   async #writeLive(conversationId: string, pair: LivePair): Promise<void> {
-    const pairOf = (p: LivePair): LivePair => ({
+    // The stored pair keeps its own agentId; only the next pair reads the live choice map, so a set-agent switch
+    // compares old against new instead of mapping both sides through the already-updated map (which never differs).
+    const pairOf = (p: LivePair, agentId?: string): LivePair => ({
       model: { providerId: p.model.providerId, model: p.model.model },
       reasoning: p.reasoning,
+      ...(agentId ? { agentId } : {}),
     });
-    const next = pairOf(pair);
+    const base = pairOf(pair, this.#agents.get(conversationId));
     const stored = await getLive(conversationId);
-    if (stored && JSON.stringify(pairOf(stored)) === JSON.stringify(next)) return;
+    const same = stored && JSON.stringify(pairOf(stored, stored.agentId)) === JSON.stringify(base);
+    // 目录认识这个模型就把窗口带给面板：输入框旁的上下文使用率条按它算百分比。
+    const window = await resolveModel(base)
+      .then(m => m.profile.contextWindow)
+      .catch(() => undefined);
+    const next: LivePair = { ...base, ...(window ? { contextWindow: window } : {}) };
+    if (same && stored?.contextWindow === window) return;
     await setLive(conversationId, next);
     this.emit(conversationId, { type: 'live', pair: next });
   }
@@ -1288,54 +1438,187 @@ export class RunManager {
       await this.#setStatus(record, 'running');
       let end: LoopEnd | undefined;
       try {
-        const model = await resolveModel(await starting);
         const settings = (await settingsStorage.get()) ?? DEFAULT_SETTINGS;
-        record.model = await runModel(model.ref);
-        if (record.model) {
-          // Written now, so a run the restart cuts still counts its model's outcome.
-          await putRun(record);
-          void runStarted(record.model, model.reasoning, conversation.mode, model.profile.vision, this.#runs.size > 1);
-        }
         this.#modes.set(conversationId, conversation.mode);
         const session = await this.#openSession(conversationId);
         record.tabs = session.tabIds();
-        const tools = toolsForRun({ vision: model.profile.vision });
-        const loop = new AgentLoop({
-          conversationId,
-          runId,
-          startedAt: record.startedAt,
-          model,
-          system: agentSystemPrompt({
-            responseLanguage: settings.responseLanguage,
-            tools: tools.map(t => t.name),
-            customInstructions: settings.customInstructions,
-          }),
-          tools,
-          mode: () => this.#modes.get(conversationId) ?? conversation.mode,
-          layer: layerPort(session, this.border),
-          host: this.#host(conversationId, session),
-          signal: controller.signal,
-          emit: event => this.emit(conversationId, event),
-          turnCap: settings.turnCap,
-          thumbnail,
-          agentTool: (call, signal) => this.#agentTool(conversationId, call, signal),
-          restore: restore ? { debt: restore.debt as DebtEntry[], guards: restore.guards } : undefined,
-          takeSteering: () => {
-            const queue = this.#queues.get(conversationId)?.splice(0) ?? [];
-            if (queue.length) this.#emitQueue(conversationId);
-            return queue.map(q => q.text);
-          },
-        });
-        const active = this.#runs.get(conversationId);
-        if (active?.runId === runId) active.loop = loop;
-        loopRef = loop;
-        loop.hasSteering = () => (this.#queues.get(conversationId)?.length ?? 0) > 0;
-        end = await loop.run();
+        // 本对话的智能体：内存映射（本次 set-agent 即时生效）→ 会话记录（重启后的持久选择）→ 设置里的默认。
+        const agentId =
+          this.#agents.get(conversationId) ?? conversation.agentId ?? settings.defaultAgentId ?? BUILTIN_AGENT_ID;
+        const agents = await agentsStorage.get();
+        // 内置智能体恒开启：默认/遗留选择落到它时走内置路径；否则按所选外置智能体跑。
+        let agent = findAgent(agents, agentId) ?? null;
+        if (
+          agentId !== BUILTIN_AGENT_ID &&
+          !agent &&
+          agents.some(a => a.kind === 'opencode-v2' || a.kind === 'opencode-v1')
+        )
+          agent = agents.find(a => a.kind === 'opencode-v2' || a.kind === 'opencode-v1') ?? null;
+        record.agentId = agent?.id ?? BUILTIN_AGENT_ID;
+        const directory = effectiveAgentDirectory(settings, agents);
+        const priorSession = agent
+          ? (this.#agentSessions.get(`${conversationId}::${agent.id}`) ?? conversation.engineSessions?.[agent.id])
+          : undefined;
+        const reusableSession =
+          priorSession?.directory === directory && priorSession.url === agent?.url ? priorSession.sessionId : undefined;
+        // 面板选的模型：外置引擎的模型是服务侧模型，不在扩展自身的 provider 表里——读原始 pair，
+        // 不能过 livePair 的 usableModel 内置过滤（会把外置模型整个丢成 null，引擎只能自选）。
+        const chosen = (conversationId ? await getLive(conversationId).catch(() => null) : null)?.model;
+        if (agent?.kind === 'opencode-v1') {
+          await setLanguage(settings.uiLanguage);
+          const reuse = reusableSession;
+          // 新会话的首条消息注入此前对话的简要记录（复用会话则服务端已有历史，不注入）。
+          const freshSession = !reuse;
+          // Agent 类型：会话选择（持久）默认 build；直接使用外置智能体时，build 原样、零副作用。
+          const agentKindV1 = conversation.externalAgentKind ?? 'build';
+          let turnText = await this.#lastUserText(conversationId);
+          if (freshSession) {
+            const prefix = await this.#conversationPrefix(conversationId);
+            if (prefix) turnText = `${prefix}\n\n${turnText}`;
+          }
+          end = await runV1Turn({
+            conversationId,
+            runId,
+            agentId: agent.id,
+            text: turnText,
+            ...(agentKindV1 ? { agent: agentKindV1 } : {}),
+            signal: controller.signal,
+            emit: event => this.emit(conversationId, event),
+            requestPermission: (data, signal) => this.broker.open(conversationId, 'agent-permission', data, signal),
+            requestQuestion: (request, signal) =>
+              this.broker.open(conversationId, 'agent-question', { questions: request.questions }, signal),
+            service: {
+              url: agent.url,
+              username: agent.username,
+              password: resolveAgentPassword(await agentKeysStorage.get(), agent) ?? '',
+              directory,
+              ...(chosen ? { model: { providerID: chosen.providerId, modelID: chosen.model } } : {}),
+              ...(reuse ? { sessionId: reuse } : {}),
+            },
+          });
+          if (end.sessionId) {
+            this.#agentSessions.set(`${conversationId}::${agent.id}`, {
+              sessionId: end.sessionId,
+              directory,
+              url: agent.url,
+            });
+            if (conversation.engineSessions?.[agent.id]?.sessionId !== end.sessionId)
+              await updateConversation(conversationId, {
+                engineSessions: {
+                  ...(conversation.engineSessions ?? {}),
+                  [agent.id]: { sessionId: end.sessionId, directory, url: agent.url },
+                },
+              });
+          }
+        } else if (agent?.kind === 'opencode-v2') {
+          const reuse2 = reusableSession;
+          // 新会话的首条消息注入此前对话的简要记录（复用会话则服务端已有历史，不注入）。
+          const freshSession2 = !reuse2;
+          const agentKindV2 = conversation.externalAgentKind ?? 'build';
+          let turnText2 = await this.#lastUserText(conversationId);
+          if (freshSession2) {
+            const prefix = await this.#conversationPrefix(conversationId);
+            if (prefix) turnText2 = `${prefix}\n\n${turnText2}`;
+          }
+          // 引擎的错误消息走语言目录：先按用户设置载入语言，再开始构建任何消息。
+          await setLanguage(settings.uiLanguage);
+          end = await runV2Turn({
+            conversationId,
+            runId,
+            agentId: agent.id,
+            text: turnText2,
+            agentKind: agentKindV2,
+            turnCap: settings.turnCap,
+            layer: session,
+            border: this.border,
+            signal: controller.signal,
+            emit: event => this.emit(conversationId, event),
+            requestPermission: (data, signal) => this.broker.open(conversationId, 'agent-permission', data, signal),
+            service: {
+              url: agent.url,
+              password: resolveAgentPassword(await agentKeysStorage.get(), agent) ?? '',
+              // 项目目录是全局设置；存量智能体自带的 directory 作回退。
+              directory,
+              // 面板选的模型同样送达 V2：新会话带模型创建，复用会话先切模型。
+              ...(chosen ? { model: { providerID: chosen.providerId, modelID: chosen.model } } : {}),
+              ...(reuse2 ? { sessionId: reuse2 } : {}),
+            },
+          });
+          if (end.sessionId) {
+            this.#agentSessions.set(`${conversationId}::${agent.id}`, {
+              sessionId: end.sessionId,
+              directory,
+              url: agent.url,
+            });
+            if (conversation.engineSessions?.[agent.id]?.sessionId !== end.sessionId)
+              await updateConversation(conversationId, {
+                engineSessions: {
+                  ...(conversation.engineSessions ?? {}),
+                  [agent.id]: { sessionId: end.sessionId, directory, url: agent.url },
+                },
+              });
+          }
+        } else {
+          const model = await resolveModel(await starting);
+          record.model = await runModel(model.ref);
+          if (record.model) {
+            // Written now, so a run the restart cuts still counts its model's outcome.
+            await putRun(record);
+            void runStarted(
+              record.model,
+              model.reasoning,
+              conversation.mode,
+              model.profile.vision,
+              this.#runs.size > 1,
+            );
+          }
+          // task 子代理可用（配置了外置智能体）时才注入 task 工具；system prompt 的分工说明随之出现。
+          const externalAgents = agents.filter(a => a.kind === 'opencode-v2' || a.kind === 'opencode-v1');
+          const subagentChain = buildSubagentTargets(externalAgents, settings, await agentKeysStorage.get());
+          const tools = toolsForRun({
+            vision: model.profile.vision,
+            agentTools: subagentChain.length ? [SUBAGENT_TOOL] : [],
+          });
+          const loop = new AgentLoop({
+            conversationId,
+            runId,
+            startedAt: record.startedAt,
+            agentId: agent?.id ?? 'builtin',
+            model,
+            system: agentSystemPrompt({
+              responseLanguage: settings.responseLanguage,
+              tools: tools.map(t => t.name),
+              customInstructions: settings.customInstructions,
+            }),
+            tools,
+            mode: () => this.#modes.get(conversationId) ?? conversation.mode,
+            layer: layerPort(session, this.border),
+            host: this.#host(conversationId, session),
+            signal: controller.signal,
+            emit: event => this.emit(conversationId, event),
+            turnCap: settings.turnCap,
+            thumbnail,
+            agentTool: (call, signal, report) => this.#agentTool(conversationId, call, signal, report),
+            restore: restore ? { debt: restore.debt as DebtEntry[], guards: restore.guards } : undefined,
+            takeSteering: () => {
+              const queue = this.#queues.get(conversationId)?.splice(0) ?? [];
+              if (queue.length) this.#emitQueue(conversationId);
+              return queue.map(q => q.text);
+            },
+          });
+          const active = this.#runs.get(conversationId);
+          if (active?.runId === runId) active.loop = loop;
+          loopRef = loop;
+          loop.hasSteering = () => (this.#queues.get(conversationId)?.length ?? 0) > 0;
+          end = await loop.run();
+        }
         record.turns += end.turns;
         record.usage = addUsage(record.usage, end.usage);
         record.outcome = end.outcome;
-        record.debt = loop.debt;
-        record.guards = loop.guards.state;
+        if (loopRef) {
+          record.debt = loopRef.debt;
+          record.guards = loopRef.guards.state;
+        }
         if (end.status === 'failed' && end.reason) await this.#notice(conversationId, end.reason, 'error');
         if (end.status === 'stopped') {
           await this.#notice(conversationId, STOPPED_BY_USER, 'info');
@@ -1395,6 +1678,44 @@ export class RunManager {
       type: 'message_end',
       entry: { kind: 'notice', id: entry.id, text, tone, at: entry.at },
     });
+  }
+
+  /** The branch's last user message: what a V2 engine run answers. */
+  async #lastUserText(conversationId: string): Promise<string> {
+    const branch = await activeBranch(conversationId);
+    const last = [...branch].reverse().find(e => e.type === 'message' && e.message.role === 'user' && !e.appOwned);
+    if (!last || last.type !== 'message') return '';
+    return last.message.parts
+      .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+      .map(p => p.text)
+      .join('\n');
+  }
+
+  /**
+   * 上文前缀：外置引擎新开会话的首条消息注入此前对话的简要记录（服务端会话是新的，模型需要衔接上下文）。
+   * 最近 10 条用户/助手文本，逐条与总量截断；头尾带标记行，便于模型识别记录边界。只存在于发给引擎的
+   * prompt 里，不写入对话记录（面板的气泡保持干净）。
+   */
+  async #conversationPrefix(conversationId: string): Promise<string> {
+    const entries = await getEntries(conversationId);
+    const lines: string[] = [];
+    for (const entry of [...entries].reverse()) {
+      if (lines.length >= 10) break;
+      if (entry.type !== 'message') continue;
+      if (entry.appOwned) continue; // 应用注入的 note/header 不是真实对话
+      const message = (entry as EntryOf<'message'>).message;
+      if (message.role !== 'user' && message.role !== 'assistant') continue;
+      const text = message.parts
+        .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+        .map(p => p.text)
+        .join('')
+        .trim();
+      if (!text) continue;
+      const role = message.role === 'user' ? t('agent.prefixUser') : t('agent.prefixAssistant');
+      lines.push(`${role}：${text.slice(0, 300)}`);
+    }
+    if (!lines.length) return '';
+    return `${t('agent.prefixHead')}\n${lines.reverse().join('\n')}\n${t('agent.prefixTail')}`;
   }
 }
 

@@ -213,19 +213,24 @@ export const SlantedPinIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** The square brand mark, as a vector SVG in a light and a dark variant for the two themes. */
 export function LogoMark({ size = 20, className = '' }: { size?: number; className?: string }) {
-  return <img src="/icon-128.png" alt="" width={size} height={size} className={`shrink-0 ${className}`} />;
-}
-
-/** The brand's horizontal logo: the mark and "Nanobrowser". */
-export function Logo({ height = 28, className = '' }: { height?: number; className?: string }) {
   return (
-    <img
-      src="/brand/logo-horizontal.png"
-      alt="Nanobrowser"
-      height={height}
-      style={{ height, width: 'auto' }}
-      className={className}
-    />
+    <>
+      <img
+        src="/brand/mark-light.svg"
+        alt=""
+        width={size}
+        height={size}
+        className={`shrink-0 dark:hidden ${className}`}
+      />
+      <img
+        src="/brand/mark-dark.svg"
+        alt=""
+        width={size}
+        height={size}
+        className={`hidden shrink-0 dark:block ${className}`}
+      />
+    </>
   );
 }

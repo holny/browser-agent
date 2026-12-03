@@ -3,6 +3,7 @@
 // Maybe later asks again 30 days later, once; Leave a rating, or a second Maybe later, ends it. The state stays on this
 // device and nothing in it is sent.
 import { createStorage } from './storage';
+import { STORAGE_PREFIX } from './identifiers';
 
 /** Written only by the worker, when a run ends. */
 export interface RatingUsage {
@@ -26,8 +27,8 @@ export interface RatingAnswer {
   at?: number;
 }
 
-export const RATING_KEY = 'nb.rating';
-export const RATING_ANSWER_KEY = 'nb.rating.answer';
+export const RATING_KEY = `${STORAGE_PREFIX}.rating`;
+export const RATING_ANSWER_KEY = `${STORAGE_PREFIX}.rating.answer`;
 
 export const NO_USAGE: RatingUsage = { runs: 0, days: [] };
 export const NO_ANSWER: RatingAnswer = { later: 0, done: false };

@@ -28,7 +28,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('the old conversations', () => {
   it('knows which keys are theirs', () => {
     expect(['chat_sessions_meta', 'chat_messages_x', 'chat_agent_step_x'].every(isOldChatKey)).toBe(true);
-    expect(['nb.settings', 'favorites', 'chat'].some(isOldChatKey)).toBe(false);
+    expect(['agent.settings', 'favorites', 'chat'].some(isOldChatKey)).toBe(false);
   });
 
   it('reads each conversation with its messages', async () => {
@@ -59,10 +59,10 @@ describe('the old conversations', () => {
   });
 
   it('deletes the list, the messages and the step records, and nothing else', async () => {
-    const data = fakeLocal({ ...old, 'nb.settings': {} });
+    const data = fakeLocal({ ...old, 'agent.settings': {} });
     await deleteOldChats();
     expect(Object.keys(data).filter(isOldChatKey)).toEqual([]);
-    expect(data).toHaveProperty('nb.settings');
+    expect(data).toHaveProperty('agent.settings');
     expect(data).toHaveProperty('favorites');
   });
 });

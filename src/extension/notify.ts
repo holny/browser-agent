@@ -8,12 +8,12 @@ import type { OpenPrompt } from '@src/ui/protocol';
 const tabOfNotification = new Map<string, number>();
 
 const NEEDS: Record<string, (site: string) => string> = {
-  'write-card': site => `Nanobrowser asks before it changes something on ${site}.`,
-  handover: site => `Nanobrowser needs you: a step on ${site} is yours to do.`,
-  'ask-takeover': site => `Nanobrowser needs you to do a step on ${site}.`,
-  'ask-input': () => 'Nanobrowser has a question for you.',
-  'save-file': () => 'Nanobrowser asks before it saves a file.',
-  confirm: () => 'Nanobrowser has a question for you.',
+  'write-card': site => `BrowserAgent asks before it changes something on ${site}.`,
+  handover: site => `BrowserAgent needs you: a step on ${site} is yours to do.`,
+  'ask-takeover': site => `BrowserAgent needs you to do a step on ${site}.`,
+  'ask-input': () => `BrowserAgent has a question for you.`,
+  'save-file': () => `BrowserAgent asks before it saves a file.`,
+  confirm: () => `BrowserAgent has a question for you.`,
 };
 
 async function siteOfTab(tabId: number | undefined): Promise<string> {
@@ -31,7 +31,7 @@ export async function notifyNeeds(prompt: OpenPrompt, fallbackTab: number | unde
 export async function notifyFinished(conversationId: string, ok: boolean, tabId: number | undefined): Promise<void> {
   await show(
     `done-${conversationId}`,
-    ok ? 'Nanobrowser finished the task.' : 'Nanobrowser stopped before finishing.',
+    ok ? `BrowserAgent finished the task.` : `BrowserAgent stopped before finishing.`,
     tabId,
   );
 }
@@ -40,7 +40,12 @@ async function show(id: string, message: string, tabId: number | undefined): Pro
   if (!globalThis.chrome?.notifications) return;
   if (tabId !== undefined) tabOfNotification.set(id, tabId);
   await chrome.notifications
-    .create(id, { type: 'basic', iconUrl: chrome.runtime.getURL('/icon-128.png'), title: 'Nanobrowser', message })
+    .create(id, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('/icon-128.png'),
+      title: "BrowserAgent",
+      message,
+    })
     .catch(() => undefined);
 }
 

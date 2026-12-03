@@ -6,6 +6,8 @@
 // a server that refuses the output limit gets it halved until taken, and the next run sends what was taken; a server
 // that refuses a request for its size and states its limit teaches the window, which the next run starts from.
 import { FIXTURE_ORIGIN } from '../fixtures-config';
+import { STORAGE_PREFIX } from '../../store/identifiers';
+import { liveKey } from '../../store/settings';
 import { defineCheck } from './registry';
 import { sleep, waitForLoad } from './helpers';
 import { FIXTURE_PROVIDER, panel, scriptReplies, seedFixtureModel, waitForText } from './panel-chat';
@@ -26,7 +28,9 @@ interface StoredModel {
 }
 
 async function storedModels(): Promise<StoredModel[]> {
-  const providers = (await chrome.storage.local.get('nb.providers'))['nb.providers'] as Array<{
+  const providers = (await chrome.storage.local.get(`${STORAGE_PREFIX}.providers`))[
+    `${STORAGE_PREFIX}.providers`
+  ] as Array<{
     models: StoredModel[];
   }>;
   return providers[0].models;
@@ -34,11 +38,13 @@ async function storedModels(): Promise<StoredModel[]> {
 
 /** Sets the user's window on the fixture model's entry. */
 async function setFixtureWindow(contextWindow: number): Promise<void> {
-  const providers = (await chrome.storage.local.get('nb.providers'))['nb.providers'] as Array<{
+  const providers = (await chrome.storage.local.get(`${STORAGE_PREFIX}.providers`))[
+    `${STORAGE_PREFIX}.providers`
+  ] as Array<{
     models: StoredModel[];
   }>;
   providers[0].models[0] = { ...providers[0].models[0], overrides: { contextWindow } };
-  await chrome.storage.local.set({ 'nb.providers': providers });
+  await chrome.storage.local.set({ [`${STORAGE_PREFIX}.providers`]: providers });
   await sleep(300);
 }
 
@@ -68,9 +74,9 @@ async function until(read: () => Promise<string>, ok: (v: string) => boolean, wh
 /** A fixture page with its panel view, the model entry seeded with what a test learnt. */
 async function openPanel(reasoningSupport?: 'optional') {
   await seedFixtureModel();
-  const settings = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
+  const settings = (await chrome.storage.local.get('agent.settings'))['agent.settings'] ?? {};
   await chrome.storage.local.set({
-    'nb.providers': [
+    'agent.providers': [
       {
         ...FIXTURE_PROVIDER,
         models: [
@@ -82,7 +88,7 @@ async function openPanel(reasoningSupport?: 'optional') {
         ],
       },
     ],
-    'nb.settings': { ...settings, reasoning: 'low' },
+    'agent.settings': { ...settings, reasoning: 'low' },
   });
   const page = await chrome.tabs.create({ url: `${FIXTURE_ORIGIN}/c-text.html`, active: false });
   await waitForLoad(page.id!);
@@ -97,7 +103,7 @@ async function openPanel(reasoningSupport?: 'optional') {
       'end',
     );
   const conversationId = async () => {
-    const scope = (await chrome.storage.session.get('nb.scope'))['nb.scope'] as
+    const scope = (await chrome.storage.session.get('agent.scope'))['agent.scope'] as
       { tabs: Record<string, { conversationId: string }> } | undefined;
     return scope?.tabs[id]?.conversationId ?? '';
   };
@@ -131,13 +137,13 @@ defineCheck({
           return JSON.stringify(r.messages.slice(0, before.length)) === JSON.stringify(before);
         });
         report.endsWithHeader = sent.every(r => text(r.messages.at(-1)).includes('<browser-state>'));
-        const key = `nb.live.${await p.conversationId()}`;
+        const key = liveKey(await p.conversationId());
         report.keyWritten = (await chrome.storage.session.get(key))[key];
         // The picker: a model chosen in a conversation is its own and the default.
         await panel(p.id, 'select', { label: 'Model', value: 'fixture:fixture-model-2' });
         await sleep(400);
         const live = (await chrome.storage.session.get(key))[key] as { model: { model: string }; reasoning: string };
-        const settings = (await chrome.storage.local.get('nb.settings'))['nb.settings'] as {
+        const settings = (await chrome.storage.local.get('agent.settings'))['agent.settings'] as {
           defaultModel: { model: string };
           reasoning: string;
         };
@@ -152,8 +158,8 @@ defineCheck({
     {
       const p = await openPanel('optional');
       try {
-        const settings = (await chrome.storage.local.get('nb.settings'))['nb.settings'] ?? {};
-        await chrome.storage.local.set({ 'nb.settings': { ...settings, reasoning: 'high' } });
+        const settings = (await chrome.storage.local.get('agent.settings'))['agent.settings'] ?? {};
+        await chrome.storage.local.set({ 'agent.settings': { ...settings, reasoning: 'high' } });
         await sleep(300);
         await scriptReplies([{ text: 'Held the draft.' }]);
         await panel(p.id, 'type-send', { text: 'Which effort?' });
@@ -198,7 +204,9 @@ defineCheck({
         report.notice = (await panel(p.id, 'read')).transcript.includes(
           'This model did not take the reasoning setting; continuing without it.',
         );
-        const providers = (await chrome.storage.local.get('nb.providers'))['nb.providers'] as Array<{
+        const providers = (await chrome.storage.local.get(`${STORAGE_PREFIX}.providers`))[
+          `${STORAGE_PREFIX}.providers`
+        ] as Array<{
           models: Array<{ name: string; tested?: { reasons?: boolean; acceptsNone?: boolean } }>;
         }>;
         // A refused level is not stored.
@@ -228,7 +236,9 @@ defineCheck({
         await p.status();
         report.outputHalved = JSON.stringify((await requests()).map(r => r.max_tokens)) === '[8192,4096,2048]';
         report.outputNoNotice = !(await panel(p.id, 'read')).transcript.includes('did not take');
-        const providers = (await chrome.storage.local.get('nb.providers'))['nb.providers'] as Array<{
+        const providers = (await chrome.storage.local.get(`${STORAGE_PREFIX}.providers`))[
+          `${STORAGE_PREFIX}.providers`
+        ] as Array<{
           models: Array<{ name: string; tested?: { maxOutput?: number } }>;
         }>;
         report.outputKept = providers[0].models[0].tested?.maxOutput === 2048;

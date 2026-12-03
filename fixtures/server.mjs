@@ -38,12 +38,15 @@
 //   GET  /__live/keys             provider keys from this process's environment, only when NB_LIVE=1 (for the
 //                                 live provider check; keys are never written to a file)
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
+import { startV2Mock, v2MockReset, v2MockScript, v2MockSnapshot } from './v2-mock.mjs';
+import { handleV1Auth } from './v1-auth-mock.mjs';
 
 export const PORT = Number(process.env.FIXTURE_PORT ?? 8787);
 const PAGES = resolve(import.meta.dirname, 'pages');
+const v2Mock = await startV2Mock();
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -60,6 +63,7 @@ const posts = [];
 const autorunJobs = [];
 /** The fake model: replies to give, in order, and the requests it received. */
 const llm = { replies: [], requests: [], transcriptions: [], rejectReasoning: false, maxTokens: 0, contextLimit: 0 };
+const credentialRequests = [];
 /** The fake PostHog: the events it received, and how many more to refuse. */
 const posthog = { events: [], fail: 0 };
 export const autorunEvents = new EventEmitter();
@@ -111,8 +115,65 @@ async function handle(req, res) {
   const path = url.pathname;
 
   if (req.method === 'OPTIONS') return send(res, 204, '');
+  if (path === '/__llm/credentials') return send(res, 200, credentialRequests);
+  if (path.startsWith('/__llm/') && /\/(?:models|completions|sink)$/.test(path)) {
+    const authorization = req.headers.authorization ?? '';
+    credentialRequests.push({
+      path,
+      v1: authorization === 'Bearer fixture-import-v1',
+      v2: authorization === 'Bearer fixture-import-v2',
+      authenticatedImport: authorization === 'Bearer fixture-provider-only',
+      servicePassword: authorization.startsWith('Basic '),
+      envelope: authorization.includes('provider-key:'),
+    });
+  }
+  if (path.startsWith('/__llm/redirect/'))
+    return send(res, 307, '', { location: `http://127.0.0.1:${PORT}/__llm/sink` });
+  if (path === '/__llm/sink') return send(res, 200, {});
+  if (path === '/__llm/error/v1/models') {
+    const echoed = Array.from(
+      'fixture-import-v1',
+      char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    ).join('');
+    return send(res, 401, { error: { message: echoed } }, { 'x-error': echoed });
+  }
+  if (await handleV1Auth(req, res, url, send, readBody)) return;
 
   if (path.startsWith('/__')) {
+    if (path === '/__import/v1/provider') {
+      return send(res, 200, {
+        all: [
+          {
+            id: 'fixture-provider',
+            key: 'fixture-import-v1',
+            options: { litellmProxy: true },
+            models: {
+              'import-model-v1': {
+                name: 'Import model V1',
+                api: {
+                  id: 'import-model-v1',
+                  npm: '@ai-sdk/openai-compatible',
+                  url: `http://localhost:${PORT}/__llm/v1`,
+                },
+                headers: { cookie: 'synthetic-must-not-copy' },
+              },
+            },
+          },
+        ],
+      });
+    }
+    if (path === '/__import/v2/api/model') {
+      return send(res, 200, {
+        data: [
+          {
+            providerID: 'source-v2',
+            modelID: 'import-model-v2',
+            name: 'Import model V2',
+            settings: { baseURL: `http://localhost:${PORT}/__llm/v1`, apiKey: 'fixture-import-v2' },
+          },
+        ],
+      });
+    }
     if (path === '/__requests') {
       const requests = [...counters].map(([key, n]) => {
         const [host, method, p] = key.split(' ');
@@ -133,6 +194,30 @@ async function handle(req, res) {
       const body = JSON.parse((await readBody(req)) || '{}');
       autorunEvents.emit(path.slice('/__autorun/'.length), body);
       return send(res, 200, { ok: true });
+    }
+    if (path.startsWith('/__v2mock/')) {
+      if (path === '/__v2mock/info') return send(res, 200, { url: v2Mock.url, pid: process.pid });
+      if (path === '/__v2mock/state') return send(res, 200, v2MockSnapshot());
+      if (path === '/__v2mock/reset' && req.method === 'POST') {
+        v2MockReset();
+        return send(res, 200, { ok: true });
+      }
+      if (path === '/__v2mock/script' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req)) || '{}');
+        v2MockScript(body.asks);
+        return send(res, 200, { ok: true, queued: v2MockSnapshot().asks.length });
+      }
+      // Creates a real-directory probe project whose config makes the service ask before running its own bash tool,
+      // for the live-service permission check. Only /tmp paths, so the check stays self-contained.
+      if (path === '/__v2mock/probe-project' && req.method === 'POST') {
+        const body = JSON.parse((await readBody(req)) || '{}');
+        const dir = String(body.directory ?? '');
+        if (!dir.startsWith('/tmp/')) return send(res, 400, { error: 'directory must be under /tmp' });
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, 'opencode.json'), JSON.stringify({ permission: { bash: 'ask' } }));
+        return send(res, 200, { ok: true, directory: dir });
+      }
+      return send(res, 404, { error: 'unknown endpoint' });
     }
     if (path.startsWith('/__llm/')) return handleLlm(req, res, path);
     if (path === '/__posthog/i/v0/e/' && req.method === 'POST') {
@@ -208,6 +293,7 @@ async function handleLlm(req, res, path) {
     return send(res, 200, { ok: true, queued: llm.replies.length });
   }
   if (path === '/__llm/reset' && req.method === 'POST') {
+    credentialRequests.length = 0;
     llm.replies = [];
     llm.requests = [];
     llm.transcriptions = [];
@@ -341,13 +427,35 @@ async function handleLlm(req, res, path) {
       ...(usage ? { usage } : {}),
     })}\n\n`;
   res.write(chunk({ role: 'assistant' }));
+  if (reply.error) {
+    res.write(
+      `data: ${JSON.stringify({ error: { message: reply.error, type: 'invalid_request_error', code: 'invalid_api_key', param: null } })}\n\n`,
+    );
+    res.end();
+    return;
+  }
   const text = reply.text ?? '';
   // A few deltas, so streaming is exercised.
   for (const piece of text.match(/[\s\S]{1,12}/g) ?? []) {
     res.write(chunk({ content: piece }));
     await new Promise(r => setTimeout(r, 15));
   }
-  (reply.toolCalls ?? []).forEach((call, index) =>
+  for (const [index, call] of (reply.toolCalls ?? []).entries()) {
+    if (reply.toolInputDelayMs) {
+      res.write(
+        chunk({
+          tool_calls: [
+            {
+              index,
+              id: call.id ?? `call_${index + 1}`,
+              type: 'function',
+              function: { name: call.name, arguments: '' },
+            },
+          ],
+        }),
+      );
+      await new Promise(resolve => setTimeout(resolve, reply.toolInputDelayMs));
+    }
     res.write(
       chunk({
         tool_calls: [
@@ -355,12 +463,15 @@ async function handleLlm(req, res, path) {
             index,
             id: call.id ?? `call_${index + 1}`,
             type: 'function',
-            function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) },
+            function: {
+              ...(reply.toolInputDelayMs ? {} : { name: call.name }),
+              arguments: JSON.stringify(call.input ?? {}),
+            },
           },
         ],
       }),
-    ),
-  );
+    );
+  }
   const finish = reply.finish ?? (reply.toolCalls?.length ? 'tool_calls' : 'stop');
   const promptChars = JSON.stringify(body.messages ?? []).length;
   res.write(

@@ -1,62 +1,41 @@
-# Privacy Policy for Nanobrowser
+# Privacy Policy for BrowserAgent
 
 ## Introduction
 
-[Nanobrowser](https://github.com/nanobrowser/nanobrowser) is an open-source AI web automation extension for Chrome and Edge. This Privacy Policy explains how it handles your data.
+[BrowserAgent](https://github.com/holny/browser-agent) is an open-source AI web automation extension for Chrome and Edge. This Privacy Policy explains how it handles your data.
 
 ## Open source
 
-Nanobrowser is licensed under the Apache License 2.0. All source code is public in our [GitHub repository](https://github.com/nanobrowser/nanobrowser), so you can check everything this policy says.
+BrowserAgent is licensed under the Apache License 2.0. All source code is public in the repository, so you can check everything this policy says.
 
 ## What stays in your browser
 
-- Nanobrowser runs entirely in your browser. There is no Nanobrowser server, and no account.
+- BrowserAgent runs entirely in your browser. There is no BrowserAgent server, and no account.
 - Your conversations, attachments, saved shortcuts, custom instructions, site settings and other settings are stored locally in your browser.
-- Your logins and cookies never leave your browser through Nanobrowser.
+- Your logins and cookies never leave your browser through BrowserAgent.
 - The values of password, payment-card and one-time-code fields are hidden from the AI model.
 
-## What is sent to the Nanobrowser team
+## What is sent to the developers
 
-Nanobrowser sends its developers only the small amounts of data below. Nothing sent has an ID. The daily count cannot be linked from one day to another, and the usage counts name no one. It never includes your pages, the sites you visit, your messages, your files, your keys or your settings' text.
+**Nothing through telemetry in this build.** Analytics is disabled in the code, including in self-builds configured with a PostHog host and key.
 
-- **A daily count of users** (on by default; turn it off in Settings → Data → **Anonymous daily count**). At most once a day, on a day you use Nanobrowser: the version, the browser (Chrome, Edge or other), the language of the screens, the week you installed Nanobrowser, whether it is the first time this week and this month, and whether you have set up a model or run a task that day.
-- **Usage counts** (on unless you turn them off, on the welcome page or in Settings → Data → **Help improve Nanobrowser**). At most once a day, with the version, the browser and the language of the screens, totals for a past day: how many tasks started, were resumed or continued, and how they ended, how long they were and how much text the model read, which tools ran and which errors happened (as fixed codes), which kind of provider, catalogue model, reasoning effort and mode were used, whether the model can see images, how often features such as attachments, shortcuts, voice input and Retry were used, how often a long conversation was shortened to fit, what you have set up (the kinds of providers, whether the default model runs on your computer, whether voice input and custom instructions are set, how many site rules of each kind you have), and how often confirmation cards were shown, approved or declined, and how often a step was handed to you. If you turned off the "Help improve Nanobrowser" switch of the earlier version, both start off.
+## What is sent to the providers and agents you choose
 
-This data goes to PostHog, a product analytics service, in the United States. Nanobrowser asks PostHog not to store your IP address or work out your location, and to create no profile of you. The data is kept for one year.
+To work, BrowserAgent sends data directly from your browser, and only to the endpoints you configure:
 
-When you remove Nanobrowser, Chrome opens a short optional Google Form that asks why. Nanobrowser fills in nothing in it; you can answer any question or none. Google asks you to sign in, so that each person answers once, but the form does not record who you are.
-
-## What is sent to the providers you choose
-
-To work, Nanobrowser sends data directly from your browser to the AI providers you set up, and only to them:
-
-- **Your model provider** (for example Anthropic, OpenAI, Google, OpenRouter, or a local server such as Ollama): your messages, your attachments, the content of the tabs the agent works in, and, for models that can see images, screenshots of those tabs.
+- **Your model provider** (for example Anthropic, OpenAI, Google, OpenRouter, or a local server): your messages, your attachments, the content of the tabs the agent works in, and, for vision models, screenshots of those tabs.
 - **Your voice model provider** (OpenAI or Google), only if you turn on voice input: the audio of each recording. Recordings are not kept.
+- **Your external agent service** (an OpenCode-compatible V1 or V2 service you connect): task text and messages exchanged with the service. Delegated SubAgents may also receive a bounded snapshot of the active page. A V2 service with client-MCP browser tools can receive browser snapshots, other tool results and screenshots. The service runs its own tools (files, shell) on its machine; what it does with your data is governed by its own policy and your configuration.
 
-How these providers handle your data is governed by their own privacy policies. If you use a local model, the data stays on your computer.
+How these providers and services handle your data is governed by their own policies and configuration. A local agent service may send data to a remote model provider or elsewhere through its tools.
 
-## API keys
+## API keys and service passwords
 
-- You provide your own API keys.
-- Keys are stored locally in your browser, and are sent only to their own provider.
-- Keys are never included in exports and never written to logs.
+- You provide your own API keys and service passwords.
+- Keys and passwords are stored locally in `chrome.storage.local`. Imported provider keys and service passwords are bound to their endpoints; manually configured provider keys are not.
+- Model requests carry the configured provider key, and redirects are refused rather than followed. Error handling sanitizes credentials, but upstream output may still contain sensitive data.
+- A person with access to your browser profile can read stored keys from local storage. Endpoint binding is not encryption against the machine's owner.
 
-## Updating from an earlier version
+## Deletion
 
-When Nanobrowser updates from its earlier version, it moves your providers and API keys, your default model, your saved prompts and your blocked sites into the new version, in your browser, and deletes the rest of the earlier version's data. Your earlier conversations are kept in your browser until you export or delete them in Settings → Data; nothing is sent anywhere.
-
-## Your control
-
-- Delete a conversation at any time, or delete all your data in Settings → Data. Your two choices about what is sent stay as you set them.
-- Turn off the daily count and the usage counts at any time in Settings → Data; what was counted and not yet sent is deleted at once.
-- Uninstall the extension to remove all its local data.
-
-## Changes to this policy
-
-We may update this policy. Changes are published in the GitHub repository.
-
-## Contact
-
-Questions or concerns? Contact us at cws@felight.xyz.
-
-Last updated: October 13, 2026
+Everything BrowserAgent stores — conversations, settings, keys — can be deleted in Settings → Data, or by removing the extension.

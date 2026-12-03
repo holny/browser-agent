@@ -17,7 +17,7 @@ defineCheck({
   async run() {
     await seedFixtureModel();
     // The fixture is an OpenAI-compatible endpoint, which has no limit on requests at once.
-    await chrome.storage.local.set({ 'nb.providers': [FIXTURE_PROVIDER] });
+    await chrome.storage.local.set({ 'agent.providers': [FIXTURE_PROVIDER] });
     // The fake model serves replies in order to whichever run asks; the delayed first two keep both runs working at
     // once, and every reply fits either run.
     await scriptReplies([{ ...click, delayMs: 1200 }, { ...click, delayMs: 1200 }, look, look, done, done]);
@@ -80,7 +80,7 @@ defineCheck({
       return report;
     } finally {
       for (const t of [...views, ...pages]) await chrome.tabs.remove(t.id!).catch(() => undefined);
-      await chrome.storage.local.set({ 'nb.providers': [FIXTURE_PROVIDER] });
+      await chrome.storage.local.set({ 'agent.providers': [FIXTURE_PROVIDER] });
     }
   },
 });

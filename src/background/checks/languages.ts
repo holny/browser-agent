@@ -15,7 +15,7 @@ defineCheck({
   description: 'Switches the interface to Simplified and Traditional Chinese, and sets the answer language.',
   async run() {
     await seedFixtureModel();
-    const before = (await chrome.storage.local.get('nb.settings'))['nb.settings'] as typeof DEFAULT_SETTINGS;
+    const before = (await chrome.storage.local.get('agent.settings'))['agent.settings'] as typeof DEFAULT_SETTINGS;
     const settingsTab = await chrome.tabs.create({
       url: chrome.runtime.getURL('/options.html#general'),
       active: true,
@@ -59,7 +59,8 @@ defineCheck({
         answerLanguage: system.includes('Answer in Simplified Chinese'),
         promptStaysEnglish: system.includes('## Untrusted content'),
         chromeStrings:
-          chrome.i18n.getMessage('extName') === 'Nanobrowser' && !!chrome.i18n.getMessage('menuAskAboutSelection'),
+          chrome.i18n.getMessage('extName') === "BrowserAgent" &&
+          !!chrome.i18n.getMessage('menuAskAboutSelection'),
         image,
       };
       if (Object.values(report).includes(false)) {
@@ -67,7 +68,7 @@ defineCheck({
       }
       return report;
     } finally {
-      await chrome.storage.local.set({ 'nb.settings': before });
+      await chrome.storage.local.set({ 'agent.settings': before });
       await chrome.tabs.remove(settingsTab.id!).catch(() => undefined);
       await chrome.tabs.remove(view.id!).catch(() => undefined);
       await chrome.tabs.remove(fixture.id!).catch(() => undefined);

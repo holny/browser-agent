@@ -13,7 +13,7 @@ defineCheck({
   async run() {
     await seedFixtureModel();
     await chrome.storage.local.set({
-      'nb.providers': [
+      'agent.providers': [
         {
           ...FIXTURE_PROVIDER,
           models: [{ name: 'fixture-model', overrides: { contextWindow: 32_768, vision: true } }],
@@ -67,7 +67,7 @@ defineCheck({
         throw new Error(JSON.stringify({ ...report, image: undefined, body: read.body.slice(0, 600) }));
       return report;
     } finally {
-      await chrome.storage.local.set({ 'nb.providers': [FIXTURE_PROVIDER] });
+      await chrome.storage.local.set({ 'agent.providers': [FIXTURE_PROVIDER] });
       await chrome.tabs.remove(view.id!).catch(() => undefined);
       await chrome.tabs.remove(page.id!).catch(() => undefined);
     }

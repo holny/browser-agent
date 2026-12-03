@@ -145,7 +145,11 @@ describe('a refused field', () => {
     expect((await send({ kind: 'ollama', modelName: 'm' }, 'low', plain.fetch)).reasoningDropped).toBeUndefined();
     expect(plain.bodies).toHaveLength(1);
     const anthropic = recorder(() => error400('thinking is not supported'));
-    const result = await send({ kind: 'anthropic', modelName: 'claude-x', apiKey: 'k' }, 'low', anthropic.fetch);
+    const result = await send(
+      { kind: 'anthropic', modelName: 'claude-x', apiKey: 'synthetic-provider-key' },
+      'low',
+      anthropic.fetch,
+    );
     // Refused with the option, then refused again without it: the fallback ran once, and the turn ends in the error.
     expect(anthropic.bodies).toHaveLength(2);
     expect(anthropic.bodies[1]).not.toHaveProperty('thinking');
@@ -253,7 +257,9 @@ describe('the reply', () => {
       tools: { done: { description: 'd', parameters: { type: 'object', properties: {} } } },
     });
     expect(result.text).toBe('Answer');
-    expect(JSON.stringify(result)).not.toContain('thinking hard');
+    // The thinking is collected for the panel's collapsed block; it is not part of the text.
+    expect(result.reasoning).toBe('thinking hard');
+    expect(result.text).not.toContain('thinking hard');
     expect(result.toolCalls[0].providerOptions).toEqual({ google: { thoughtSignature: 'ts' } });
   });
 });

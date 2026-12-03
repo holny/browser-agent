@@ -19,7 +19,7 @@ interface StoredModel {
 
 const model = async (name: string) =>
   (
-    (await chrome.storage.local.get('nb.providers'))['nb.providers'] as Array<{ models: StoredModel[] }>
+    (await chrome.storage.local.get('agent.providers'))['agent.providers'] as Array<{ models: StoredModel[] }>
   )[0]?.models.find(m => m.name === name);
 const chatRequests = async () => ((await (await fetch(`${LLM}/requests`)).json()) as unknown[]).length;
 
@@ -35,7 +35,7 @@ defineCheck({
     "Saves a key the fake model refuses and checks that the refusal shows, then clears it, saves a good key and checks that the models are listed. Types a model name and checks the note that says to click Add, which goes once it is added. Adds the model on a local endpoint and checks that its API's facts are stored with no chat request, then presses Test models and checks that the probes ran.",
   async run() {
     await fetch(`${LLM}/reset`, { method: 'POST' }).catch(() => undefined);
-    await chrome.storage.local.set({ 'nb.providers': [{ ...FIXTURE_PROVIDER, models: [] }] });
+    await chrome.storage.local.set({ 'agent.providers': [{ ...FIXTURE_PROVIDER, models: [] }] });
     const tab = await chrome.tabs.create({ url: chrome.runtime.getURL('/options.html#providers'), active: true });
     const report: Record<string, unknown> = {};
     try {
@@ -71,7 +71,7 @@ defineCheck({
       report.chatOnTest = (await chatRequests()) > before;
     } finally {
       await chrome.tabs.remove(tab.id!).catch(() => undefined);
-      await chrome.storage.local.remove(['nb.providers', 'nb.keys']);
+      await chrome.storage.local.remove(['agent.providers', 'agent.keys']);
     }
     const fromApi = report.fromApi as StoredModel['fromApi'];
     const ok =

@@ -41,6 +41,10 @@ export function assistantDisplay(entry: EntryOf<'message'>): Extract<DisplayEntr
     .filter(p => p.type === 'text')
     .map(p => (p as { text: string }).text)
     .join('');
+  const reasoning = entry.message.parts
+    .filter(p => p.type === 'reasoning')
+    .map(p => (p as { text: string }).text)
+    .join('\n\n');
   const tools: ToolRow[] = entry.message.parts
     .filter(p => p.type === 'tool-call')
     .map(p => {
@@ -51,10 +55,16 @@ export function assistantDisplay(entry: EntryOf<'message'>): Extract<DisplayEntr
     kind: 'assistant',
     id: entry.id,
     text,
+    summaryOf: entry.meta?.summaryOf,
+    agentId: entry.meta?.agentId,
+    ...(reasoning ? { reasoning } : {}),
     at: entry.at,
     model: entry.meta?.model,
     usage: entry.meta?.usage,
     durationMs: entry.meta?.durationMs,
+    ttftMs: entry.meta?.ttftMs,
+    tps: entry.meta?.tps,
+    cacheRate: entry.meta?.cacheRate,
     runStartedAt: entry.meta?.runStartedAt,
     stopReason: entry.meta?.stopReason,
     tools,
@@ -80,7 +90,11 @@ export function toDisplay(branch: Entry[]): DisplayEntry[] {
           const row = rows.get(p.toolCallId);
           if (!row) continue;
           row.text = p.text;
+          // The tool's own output, as the row shows on expand (external engines' command output, subagent summaries).
+          row.output = p.text.length > 4000 ? `${p.text.slice(0, 4000)}…[truncated]` : p.text;
           row.result = e.result;
+          if (e.result && typeof e.result === 'object' && 'child' in e.result)
+            row.child = (e.result as { child: ToolRow['child'] }).child;
           const image = e.message.parts.find(x => x.type === 'image');
           if (image?.type === 'image' && image.thumb) row.thumbnail = image.thumb;
           const skipped = p.text.startsWith('skipped:');

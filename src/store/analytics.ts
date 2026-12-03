@@ -1,11 +1,12 @@
 // Where analytics keeps its state in chrome.storage.local. Only the worker's analytics module writes these keys.
+import { STORAGE_PREFIX } from './identifiers';
 
 /** The install week, the day of the last ping and the day a task last started. */
-export const ANALYTICS_KEY = 'nb.analytics';
+export const ANALYTICS_KEY = `${STORAGE_PREFIX}.analytics`;
 /** Today's and past days' usage counts, by UTC day. */
-export const ANALYTICS_COUNTS_KEY = 'nb.analytics.counts';
+export const ANALYTICS_COUNTS_KEY = `${STORAGE_PREFIX}.analytics.counts`;
 /** Events waiting to be sent, with their failed tries. */
-export const ANALYTICS_QUEUE_KEY = 'nb.analytics.queue';
+export const ANALYTICS_QUEUE_KEY = `${STORAGE_PREFIX}.analytics.queue`;
 
 export const ANALYTICS_KEYS = [ANALYTICS_KEY, ANALYTICS_COUNTS_KEY, ANALYTICS_QUEUE_KEY];
 
